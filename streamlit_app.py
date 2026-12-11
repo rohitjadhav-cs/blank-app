@@ -1,556 +1,630 @@
+
 import streamlit as st
 import requests
-from datetime import datetime, timedelta, timezone
+import pandas as pd
+import numpy as np
+from datetime import date, timedelta
+from sklearn.ensemble import IsolationForest
 
-# ---------- PAGE CONFIGURATION ----------
+# =========================================================
+# PAGE CONFIG + THEME
+# =========================================================
 st.set_page_config(
-    page_title="Disaster Alert & Smart Response",
+    page_title="AI Disaster Alert & Smart Response",
     page_icon="🌍",
     layout="wide"
 )
 
-# ---------- DESIGN ----------
 st.markdown("""
 <style>
 .stApp {
-    background: #0b1220;
-    color: #f1f5f9;
+    background: linear-gradient(135deg, #071525, #102b40);
+    color: #F2F7FC;
 }
-.block-container {
-    padding-top: 2rem;
-}
-h1, h2, h3 {
-    color: #e2e8f0;
+h1, h2, h3, p, label, span, div {
+    color: #F2F7FC;
 }
 [data-testid="stMetric"] {
-    background: #172338;
-    padding: 18px;
+    background: #16344B;
+    border: 1px solid #286078;
+    padding: 15px;
     border-radius: 12px;
-    border: 1px solid #293b55;
+}
+[data-testid="stDataFrame"] {
+    background: #16344B;
+}
+.stAlert {
+    border-radius: 10px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# ---------- HEADER ----------
-st.title("🌍 Disaster Alert & Smart Response System")
-st.caption(
-    "Environmental Risk Monitoring • Multi-Hazard Assessment • Smart Alerts"
-)
+st.title("🌍 AI-Based Disaster Alert & Smart Response System")
+st.caption("Live Environmental Monitoring • ML Anomaly Detection • Multi-Hazard Assessment")
 
-st.info(
-    "Weather readings are fetched automatically. "
-    "Water level, soil moisture and seismic readings are currently manual. "
-    "Risk levels use illustrative prototype rules, not official warnings."
-)
+# =========================================================
+# API CONFIGURATION
+# =========================================================
+WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+FLOOD_URL = "https://flood-api.open-meteo.com/v1/flood"
+USGS_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson"
+NASA_URL = "https://eonet.gsfc.nasa.gov/api/v3/events"
 
-# ---------- WEATHER API ----------
-@st.cache_data(ttl=600)
-def fetch_weather(city):
+HEADERS = {"User-Agent": "DisasterAlertStudentProject/1.0"}
 
-    geo_response = requests.get(
-        "https://geocoding-api.open-meteo.com/v1/search",
-        params={
-            "name": city,
-            "count": 1,
-            "language": "en",
-            "format": "json"
-        },
-        timeout=15
-    )
-
-    geo_response.raise_for_status()
-    geo_data = geo_response.json()
-
-    if not geo_data.get("results"):
-        raise ValueError("City not found. Try another city.")
-
-    place = geo_data["results"][0]
-
-    weather_response = requests.get(
-        "https://api.open-meteo.com/v1/forecast",
-        params={
-            "latitude": place["latitude"],
-            "longitude": place["longitude"],
-            "current": (
-                "temperature_2m,"
-                "relative_humidity_2m,"
-                "precipitation,"
-                "wind_speed_10m,"
-                "surface_pressure"
-            ),
-            "wind_speed_unit": "kmh",
-            "timezone": "auto"
-        },
-        timeout=15
-    )
-
-    weather_response.raise_for_status()
-    weather_data = weather_response.json()
-
-    return place, weather_data["current"]
-
-
-# ---------- INDIA EARTHQUAKE MONITORING ----------
-def fetch_india_earthquakes():
-
-    start_date = (
-        datetime.now(timezone.utc) - timedelta(days=30)
-    ).strftime("%Y-%m-%d")
-
+# =========================================================
+# API HELPERS
+# =========================================================
+def get_json(url, params=None):
     response = requests.get(
-        "https://earthquake.usgs.gov/fdsnws/event/1/query",
-        params={
-            "format": "geojson",
-            "starttime": start_date,
-            "minlatitude": 6,
-            "maxlatitude": 37,
-            "minlongitude": 68,
-            "maxlongitude": 98,
-            "minmagnitude": 2.5,
-            "orderby": "time",
-            "limit": 200
-        },
-        timeout=20
+        url, params=params, headers=HEADERS, timeout=25
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+@st.cache_data(ttl=3600)
+def get_location(city):
+    data = get_json(
+        GEOCODE_URL,
+        {"name": city, "count": 1, "language": "en", "format": "json"}
+    )
+    results = data.get("results", [])
+    if not results:
+        raise ValueError(f"Location not found: {city}")
+    return results[0]
+
+
+@st.cache_data(ttl=600)
+def get_weather(lat, lon):
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "timezone": "auto",
+        "forecast_days": 7,
+        "current": (
+            "temperature_2m,relative_humidity_2m,precipitation,"
+            "wind_speed_10m,wind_gusts_10m,surface_pressure"
+        ),
+        "hourly": (
+            "temperature_2m,relative_humidity_2m,precipitation,"
+            "wind_speed_10m,surface_pressure"
+        ),
+        "daily": (
+            "temperature_2m_max,temperature_2m_min,"
+            "precipitation_sum,precipitation_probability_max,"
+            "wind_speed_10m_max"
+        )
+    }
+    return get_json(WEATHER_URL, params)
+
+
+@st.cache_data(ttl=1800)
+def get_historical_weather(lat, lon, start, end):
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "start_date": start,
+        "end_date": end,
+        "timezone": "auto",
+        "hourly": (
+            "temperature_2m,relative_humidity_2m,"
+            "precipitation,wind_speed_10m,surface_pressure"
+        )
+    }
+    return get_json(ARCHIVE_URL, params)
+
+
+@st.cache_data(ttl=1800)
+def get_flood_data(lat, lon):
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "daily": "river_discharge",
+        "past_days": 30,
+        "forecast_days": 7,
+        "timezone": "GMT",
+        "cell_selection": "nearest"
+    }
+    return get_json(FLOOD_URL, params)
+
+
+@st.cache_data(ttl=300)
+def get_earthquakes():
+    return get_json(USGS_URL)
+
+
+@st.cache_data(ttl=900)
+def get_nasa_events():
+    params = {
+        "status": "open",
+        "days": 30,
+        "limit": 100,
+        "bbox": "68,35,97,6"
+    }
+    return get_json(NASA_URL, params)
+
+
+# =========================================================
+# AI MODULE: HISTORICAL WEATHER ANOMALY DETECTION
+# =========================================================
+FEATURES = [
+    "temperature_2m",
+    "relative_humidity_2m",
+    "precipitation",
+    "wind_speed_10m",
+    "surface_pressure"
+]
+
+
+def train_ai_model(lat, lon):
+    end = date.today() - timedelta(days=5)
+    start = end - timedelta(days=30)
+
+    historical = get_historical_weather(
+        lat, lon, start.isoformat(), end.isoformat()
     )
 
-    response.raise_for_status()
-    data = response.json()
+    hourly = historical.get("hourly", {})
+    frame = pd.DataFrame(hourly)
 
-    events = []
+    if frame.empty:
+        raise ValueError("Historical weather data is unavailable.")
 
-    for feature in data.get("features", []):
+    frame = frame[FEATURES].replace(
+        [np.inf, -np.inf], np.nan
+    ).dropna()
 
-        properties = feature.get("properties", {})
-        coordinates = feature.get("geometry", {}).get(
-            "coordinates", [None, None, None]
+    if len(frame) < 100:
+        raise ValueError("Not enough historical records to train the model.")
+
+    model = IsolationForest(
+        n_estimators=150,
+        contamination=0.03,
+        random_state=42
+    )
+    model.fit(frame)
+
+    return model, frame
+
+
+def detect_anomaly(model, current):
+    sample = pd.DataFrame(
+        [[current[k] for k in FEATURES]],
+        columns=FEATURES
+    )
+
+    prediction = model.predict(sample)[0]
+    anomaly_score = model.decision_function(sample)[0]
+
+    return {
+        "anomaly": prediction == -1,
+        "score": round(float(anomaly_score), 4)
+    }
+
+
+# =========================================================
+# HAZARD ASSESSMENT ENGINE
+# =========================================================
+def risk_level(score):
+    if score >= 70:
+        return "HIGH"
+    elif score >= 40:
+        return "MEDIUM"
+    return "LOW"
+
+
+def assess_hazards(weather, flood, earthquake_features):
+    current = weather["current"]
+    daily = weather["daily"]
+
+    temp = float(current["temperature_2m"])
+    humidity = float(current["relative_humidity_2m"])
+    rain = float(current["precipitation"])
+    wind = float(current["wind_speed_10m"])
+    gust = float(current["wind_gusts_10m"])
+    pressure = float(current["surface_pressure"])
+
+    forecast_rain = max(
+        [float(x or 0) for x in daily["precipitation_sum"]]
+        or [0]
+    )
+    forecast_wind = max(
+        [float(x or 0) for x in daily["wind_speed_10m_max"]]
+        or [0]
+    )
+
+    river_values = flood.get("daily", {}).get("river_discharge", [])
+    river_values = [
+        float(x) for x in river_values if x is not None
+    ]
+
+    river_history = river_values[:30]
+    river_forecast = river_values[30:]
+
+    river_baseline = (
+        float(np.median(river_history))
+        if river_history else None
+    )
+    river_max_forecast = (
+        max(river_forecast) if river_forecast else None
+    )
+
+    results = {}
+
+    # FLOOD: rainfall + forecast river discharge
+    flood_score = 0
+    flood_reasons = []
+
+    if forecast_rain >= 100:
+        flood_score += 45
+        flood_reasons.append("Heavy forecast rainfall")
+    elif forecast_rain >= 50:
+        flood_score += 25
+        flood_reasons.append("Moderate forecast rainfall")
+
+    if river_baseline and river_max_forecast is not None:
+        if river_max_forecast >= river_baseline * 2:
+            flood_score += 40
+            flood_reasons.append("Forecast river discharge is much higher than recent baseline")
+        elif river_max_forecast >= river_baseline * 1.5:
+            flood_score += 25
+            flood_reasons.append("Forecast river discharge is elevated")
+
+    results["Flood"] = (min(flood_score, 100), flood_reasons)
+
+    # CYCLONE / STRONG WIND CONDITIONS
+    cyclone_score = 0
+    cyclone_reasons = []
+
+    if max(wind, forecast_wind, gust) >= 100:
+        cyclone_score += 70
+        cyclone_reasons.append("Very high wind or gust values")
+    elif max(wind, forecast_wind, gust) >= 60:
+        cyclone_score += 40
+        cyclone_reasons.append("Strong wind conditions")
+
+    if pressure <= 980:
+        cyclone_score += 30
+        cyclone_reasons.append("Low surface pressure")
+
+    results["Cyclone / Strong Wind"] = (
+        min(cyclone_score, 100), cyclone_reasons
+    )
+
+    # WILDFIRE WEATHER CONDITIONS
+    fire_score = 0
+    fire_reasons = []
+
+    if temp >= 40 and humidity <= 30 and wind >= 40:
+        fire_score = 80
+        fire_reasons.append("Hot, dry and windy conditions")
+    elif temp >= 35 and humidity <= 50:
+        fire_score = 50
+        fire_reasons.append("Hot and relatively dry conditions")
+
+    results["Wildfire Weather"] = (fire_score, fire_reasons)
+
+    # LANDSLIDE: rainfall indicator only
+    landslide_score = 0
+    landslide_reasons = []
+
+    if forecast_rain >= 150:
+        landslide_score = 80
+        landslide_reasons.append("Very heavy forecast rainfall")
+    elif forecast_rain >= 75:
+        landslide_score = 50
+        landslide_reasons.append("Elevated forecast rainfall")
+
+    results["Landslide"] = (landslide_score, landslide_reasons)
+
+    # EXTREME WEATHER
+    extreme_score = 0
+    extreme_reasons = []
+
+    if temp >= 45 or max(wind, forecast_wind) >= 120:
+        extreme_score = 85
+        extreme_reasons.append("Extreme temperature or wind indicator")
+    elif temp >= 38 or max(wind, forecast_wind) >= 70:
+        extreme_score = 50
+        extreme_reasons.append("Elevated temperature or wind")
+
+    results["Extreme Weather"] = (extreme_score, extreme_reasons)
+
+    # EARTHQUAKES: observed events, NOT prediction
+    magnitude = earthquake_features.get("max_magnitude")
+    quake_score = 0
+    quake_reasons = []
+
+    if magnitude is not None:
+        if magnitude >= 6:
+            quake_score = 90
+        elif magnitude >= 4:
+            quake_score = 55
+        elif magnitude >= 2.5:
+            quake_score = 20
+
+        quake_reasons.append(
+            f"Largest recent India-region recorded event: M{magnitude}"
         )
+    else:
+        quake_reasons.append("No qualifying recent event found in the feed")
 
-        event_time = properties.get("time")
-        magnitude = properties.get("mag")
+    results["Seismic Activity (Observed)"] = (
+        quake_score, quake_reasons
+    )
 
-        if event_time is None:
+    return results, river_baseline, river_max_forecast
+
+
+# =========================================================
+# SIDEBAR
+# =========================================================
+st.sidebar.title("⚙️ Monitoring Settings")
+city = st.sidebar.text_input("Enter Indian city", "Pune")
+refresh = st.sidebar.button("🔄 Refresh live data")
+
+if refresh:
+    st.cache_data.clear()
+    st.rerun()
+
+st.sidebar.caption(
+    "Data refreshes automatically using source-specific cache intervals."
+)
+
+# =========================================================
+# MAIN APPLICATION
+# =========================================================
+try:
+    location = get_location(city)
+
+    lat = float(location["latitude"])
+    lon = float(location["longitude"])
+    place = location.get("name", city)
+    region = location.get("admin1", "")
+    country = location.get("country", "")
+
+    st.subheader(f"📍 Monitoring: {place}, {region}, {country}")
+
+    with st.spinner("Fetching live environmental data..."):
+        weather = get_weather(lat, lon)
+        flood = get_flood_data(lat, lon)
+        quake_data = get_earthquakes()
+        nasa_data = get_nasa_events()
+
+    current = weather["current"]
+
+    # India-region earthquake filtering
+    india_quakes = []
+    for feature in quake_data.get("features", []):
+        coords = feature.get("geometry", {}).get("coordinates", [])
+        props = feature.get("properties", {})
+
+        if len(coords) < 2:
             continue
 
-        readable_time = datetime.fromtimestamp(
-            event_time / 1000,
-            tz=timezone.utc
-        ).astimezone().strftime("%d %b %Y, %I:%M %p")
+        q_lon, q_lat = coords[0], coords[1]
+        if 68 <= q_lon <= 97 and 6 <= q_lat <= 36:
+            india_quakes.append({
+                "place": props.get("place", "Unknown"),
+                "magnitude": props.get("mag"),
+                "time": pd.to_datetime(
+                    props.get("time"), unit="ms", utc=True
+                ),
+                "latitude": q_lat,
+                "longitude": q_lon,
+                "url": props.get("url", "")
+            })
 
-        events.append({
-            "Magnitude": (
-                round(magnitude, 1)
-                if magnitude is not None else "N/A"
-            ),
-            "Location": properties.get("place", "Unknown location"),
-            "Date & Time": readable_time,
-            "Depth (km)": (
-                round(coordinates[2], 1)
-                if len(coordinates) > 2
-                and coordinates[2] is not None
-                else "N/A"
-            ),
-            "USGS Details": properties.get("url", "")
-        })
-
-    return events
-
-
-# ---------- SESSION DEFAULTS ----------
-defaults = {
-    "temperature": 25.0,
-    "humidity": 45.0,
-    "rainfall": 40.0,
-    "wind": 25.0,
-    "pressure": 1010.0,
-    "water": 1.5,
-    "soil": 50.0,
-    "seismic": 2.5
-}
-
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
-
-
-# ---------- AUTOMATIC WEATHER SECTION ----------
-st.subheader("🌦️ Automatic Weather Monitoring")
-
-city = st.text_input(
-    "Enter your city",
-    value="Pune"
-)
-
-if st.button("🌍 FETCH LIVE WEATHER", use_container_width=True):
-
-    try:
-        place, current = fetch_weather(city.strip())
-
-        st.session_state["temperature"] = float(
-            current["temperature_2m"]
-        )
-        st.session_state["humidity"] = float(
-            current["relative_humidity_2m"]
-        )
-        st.session_state["rainfall"] = float(
-            current["precipitation"]
-        )
-        st.session_state["wind"] = float(
-            current["wind_speed_10m"]
-        )
-        st.session_state["pressure"] = float(
-            current["surface_pressure"]
-        )
-
-        st.session_state["weather_city"] = place["name"]
-        st.session_state["weather_time"] = current["time"]
-
-        st.success(
-            f"Weather successfully fetched for {place['name']}!"
-        )
-
-    except (requests.RequestException, ValueError, KeyError) as error:
-        st.error(f"Weather fetching failed: {error}")
-
-
-# ---------- DISPLAY FETCHED WEATHER ----------
-if "weather_city" in st.session_state:
-
-    st.success(
-        f"📍 Location: {st.session_state['weather_city']} "
-        f"| Weather time: {st.session_state['weather_time']}"
+    india_quakes.sort(
+        key=lambda x: x["time"], reverse=True
     )
 
-    st.markdown("### Current Weather Readings")
+    valid_magnitudes = [
+        float(q["magnitude"])
+        for q in india_quakes
+        if q["magnitude"] is not None
+    ]
 
-    w1, w2, w3, w4, w5 = st.columns(5)
-
-    w1.metric("Temperature", f"{st.session_state['temperature']:.1f} °C")
-    w2.metric("Humidity", f"{st.session_state['humidity']:.1f}%")
-    w3.metric("Precipitation", f"{st.session_state['rainfall']:.1f} mm")
-    w4.metric("Wind Speed", f"{st.session_state['wind']:.1f} km/h")
-    w5.metric("Pressure", f"{st.session_state['pressure']:.1f} hPa")
-
-
-# ---------- EARTHQUAKE MONITORING SECTION ----------
-st.divider()
-st.subheader("🌎 India Earthquake Monitoring")
-
-st.caption(
-    "Recent recorded earthquake events from the USGS public earthquake feed. "
-    "Approximate India-region geographic filter • Magnitude 2.5+ • Last 30 days."
-)
-
-# Fetch once when the session starts
-if "earthquake_events" not in st.session_state:
-    try:
-        st.session_state["earthquake_events"] = (
-            fetch_india_earthquakes()
+    quake_summary = {
+        "count": len(india_quakes),
+        "max_magnitude": (
+            max(valid_magnitudes) if valid_magnitudes else None
         )
-        st.session_state["earthquake_error"] = None
-        st.session_state["earthquake_updated"] = (
-            datetime.now().astimezone().strftime("%d %b %Y, %I:%M %p")
-        )
-    except (requests.RequestException, ValueError) as error:
-        st.session_state["earthquake_events"] = []
-        st.session_state["earthquake_error"] = str(error)
+    }
 
-# Manual refresh
-if st.button("🔄 REFRESH EARTHQUAKE DATA", use_container_width=True):
+    # AI model
+    st.subheader("🧠 AI Anomaly Detection")
 
     try:
-        st.session_state["earthquake_events"] = (
-            fetch_india_earthquakes()
+        with st.spinner("Training ML model on historical weather..."):
+            model, historical_frame = train_ai_model(lat, lon)
+
+        current_values = {
+            key: float(current[key]) for key in FEATURES
+        }
+        ai_result = detect_anomaly(model, current_values)
+
+        if ai_result["anomaly"]:
+            st.warning(
+                "⚠️ AI detected unusual environmental conditions "
+                "compared with the historical weather baseline."
+            )
+        else:
+            st.success(
+                "AI found no strong weather anomaly compared "
+                "with the historical baseline."
+            )
+
+        st.metric("Anomaly score", ai_result["score"])
+        st.caption(
+            f"Model: Isolation Forest | Training records: "
+            f"{len(historical_frame)} hourly observations"
         )
-        st.session_state["earthquake_error"] = None
-        st.session_state["earthquake_updated"] = (
-            datetime.now().astimezone().strftime("%d %b %Y, %I:%M %p")
-        )
-        st.success("Earthquake data refreshed successfully!")
 
-    except (requests.RequestException, ValueError) as error:
-        st.session_state["earthquake_error"] = str(error)
+    except Exception as ai_error:
+        ai_result = {"anomaly": False, "score": None}
+        st.info(f"AI module unavailable: {ai_error}")
 
-if st.session_state.get("earthquake_error"):
-
-    st.warning(
-        "Earthquake data could not be fetched. "
-        + st.session_state["earthquake_error"]
+    # Hazard engine
+    hazards, river_baseline, river_forecast = assess_hazards(
+        weather, flood, quake_summary
     )
 
-else:
+    st.divider()
+    st.subheader("🌦️ Live Environmental Conditions")
 
-    events = st.session_state["earthquake_events"]
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Temperature", f"{current['temperature_2m']} °C")
+    c2.metric("Humidity", f"{current['relative_humidity_2m']} %")
+    c3.metric("Precipitation", f"{current['precipitation']} mm")
+    c4.metric("Wind", f"{current['wind_speed_10m']} km/h")
+    c5.metric("Pressure", f"{current['surface_pressure']} hPa")
 
-    st.caption(
-        "Last updated: "
-        + st.session_state.get("earthquake_updated", "Not available")
-    )
+    st.caption(f"Weather observation time: {current.get('time', 'Unavailable')}")
 
-    if events:
+    # Forecast
+    st.subheader("📅 7-Day Weather Forecast")
+    forecast_df = pd.DataFrame({
+        "Date": weather["daily"]["time"],
+        "Max Temperature (°C)": weather["daily"]["temperature_2m_max"],
+        "Min Temperature (°C)": weather["daily"]["temperature_2m_min"],
+        "Rainfall (mm)": weather["daily"]["precipitation_sum"],
+        "Rain Probability (%)": weather["daily"]["precipitation_probability_max"],
+        "Max Wind (km/h)": weather["daily"]["wind_speed_10m_max"]
+    })
+    st.dataframe(forecast_df, use_container_width=True, hide_index=True)
 
-        magnitudes = [
-            event["Magnitude"]
-            for event in events
-            if isinstance(event["Magnitude"], (int, float))
-        ]
+    # River discharge
+    st.subheader("🌊 River Discharge Forecast (GloFAS)")
+    river_daily = flood.get("daily", {})
+    river_df = pd.DataFrame({
+        "Date": river_daily.get("time", []),
+        "River discharge (m³/s)": river_daily.get("river_discharge", [])
+    })
 
-        largest = max(magnitudes) if magnitudes else 0
+    if not river_df.empty:
+        st.line_chart(
+            river_df.set_index("Date")["River discharge (m³/s)"]
+        )
+        st.dataframe(river_df, use_container_width=True, hide_index=True)
+        st.caption(
+            "Modelled river discharge from the nearest selected grid cell. "
+            "It may not represent the river nearest to the city."
+        )
+    else:
+        st.info("River discharge data is not available for this location.")
 
-        e1, e2 = st.columns(2)
+    # Hazard dashboard
+    st.divider()
+    st.subheader("🚨 Multi-Hazard Risk Assessment")
 
-        e1.metric("Recorded Events Retrieved", len(events))
-        e2.metric("Largest Magnitude", f"{largest:.1f}")
+    columns = st.columns(3)
+    for index, (name, (score, reasons)) in enumerate(hazards.items()):
+        level = risk_level(score)
+        with columns[index % 3]:
+            st.metric(name, level, f"Score: {score}/100")
+            if reasons:
+                for reason in reasons:
+                    st.caption("• " + reason)
+            else:
+                st.caption("No configured risk indicator triggered.")
 
-        st.markdown("### Recent Earthquake Events")
+    # Earthquake records
+    st.divider()
+    st.subheader("🌏 Recent Earthquake Records — India Region")
+    st.metric("Events in USGS monthly feed", quake_summary["count"])
 
+    if india_quakes:
+        quake_df = pd.DataFrame(india_quakes)
         st.dataframe(
-            events[:10],
+            quake_df[["place", "magnitude", "time", "latitude", "longitude", "url"]],
             use_container_width=True,
             hide_index=True
         )
 
-        st.caption(
-            "Showing up to 10 of the retrieved events. "
-            "The geographic bounding box may include nearby border or offshore events."
-        )
-
+        map_df = quake_df[["latitude", "longitude"]].dropna()
+        if not map_df.empty:
+            st.map(map_df)
     else:
+        st.info("No qualifying India-region earthquake events in this feed.")
 
-        st.info(
-            "No matching earthquake events were returned "
-            "for this region and time period."
-        )
-
-
-# ---------- RISK FUNCTIONS ----------
-def flood_risk(rain, water, soil):
-
-    if rain >= 100 or water >= 4.0 or soil >= 90:
-        return "HIGH", "Severe rainfall, water level or soil saturation threshold reached."
-
-    if rain >= 50 or water >= 2.5 or soil >= 70:
-        return "MEDIUM", "Rainfall, water level or soil moisture is elevated."
-
-    return "LOW", "No flood threshold reached."
-
-
-def cyclone_risk(wind, pressure, rain):
-
-    if wind >= 100 or pressure <= 980:
-        return "HIGH", "High wind speed or very low pressure detected."
-
-    if wind >= 60 or pressure <= 1000 or rain >= 100:
-        return "MEDIUM", "Wind, pressure or rainfall conditions are elevated."
-
-    return "LOW", "No cyclone threshold reached."
-
-
-def wildfire_risk(temp, humidity, wind):
-
-    if temp >= 40 and humidity <= 30 and wind >= 40:
-        return "HIGH", "Hot, dry and windy conditions detected."
-
-    if temp >= 35 and humidity <= 50:
-        return "MEDIUM", "Temperature and humidity indicate elevated fire-weather conditions."
-
-    return "LOW", "No wildfire threshold reached."
-
-
-def landslide_risk(rain, soil):
-
-    if rain >= 150 or soil >= 90:
-        return "HIGH", "Very heavy rainfall or high soil moisture detected."
-
-    if rain >= 75 or soil >= 70:
-        return "MEDIUM", "Rainfall or soil moisture is elevated."
-
-    return "LOW", "No landslide threshold reached."
-
-
-def extreme_weather_risk(temp, wind):
-
-    if temp >= 45 or wind >= 120:
-        return "HIGH", "Extreme temperature or wind threshold reached."
-
-    if temp >= 38 or wind >= 70:
-        return "MEDIUM", "Temperature or wind conditions are elevated."
-
-    return "LOW", "No extreme-weather threshold reached."
-
-
-def earthquake_risk(seismic):
-
-    if seismic >= 6:
-        return "HIGH", "Seismic activity reading is in the high prototype category."
-
-    if seismic >= 4:
-        return "MEDIUM", "Seismic activity reading is in the medium prototype category."
-
-    return "LOW", "Seismic activity reading is in the low prototype category."
-
-
-# ---------- INPUT FORM ----------
-st.divider()
-st.subheader("📡 Environmental Monitoring Inputs")
-
-st.write(
-    "Weather values are populated automatically when available. "
-    "Water level, soil moisture and seismic readings can be adjusted manually."
-)
-
-with st.form("disaster_inputs"):
-
-    c1, c2, c3, c4 = st.columns(4)
-
-    with c1:
-        temperature = st.number_input(
-            "Temperature (°C)", -20.0, 60.0,
-            key="temperature"
-        )
-
-        humidity = st.number_input(
-            "Humidity (%)", 0.0, 100.0,
-            key="humidity"
-        )
-
-    with c2:
-        rainfall = st.number_input(
-            "Precipitation (mm)", 0.0, 1000.0,
-            key="rainfall"
-        )
-
-        wind = st.number_input(
-            "Wind speed (km/h)", 0.0, 300.0,
-            key="wind"
-        )
-
-    with c3:
-        water = st.number_input(
-            "Water level (m)", 0.0, 20.0,
-            key="water"
-        )
-
-        soil = st.number_input(
-            "Soil moisture (%)", 0.0, 100.0,
-            key="soil"
-        )
-
-    with c4:
-        pressure = st.number_input(
-            "Pressure (hPa)", 800.0, 1100.0,
-            key="pressure"
-        )
-
-        seismic = st.number_input(
-            "Seismic activity reading", 0.0, 10.0,
-            key="seismic"
-        )
-
-    submitted = st.form_submit_button(
-        "🔍 ANALYSE DISASTER RISKS",
-        use_container_width=True
+    st.caption(
+        "Earthquake records are observations from USGS. "
+        "This application does not predict earthquakes."
     )
 
-
-# ---------- RESULTS ----------
-if submitted:
-
-    results = [
-        ("🌊 Flood", flood_risk(temperature * 0 + rainfall, water, soil)),
-        ("🌀 Cyclone", cyclone_risk(wind, pressure, rainfall)),
-        ("🔥 Wildfire", wildfire_risk(temperature, humidity, wind)),
-        ("⛰️ Landslide", landslide_risk(rainfall, soil)),
-        ("🌡️ Extreme Weather", extreme_weather_risk(temperature, wind)),
-        ("🌎 Seismic Activity", earthquake_risk(seismic))
-    ]
-
-    levels = [result[1][0] for result in results]
-
-    high_count = levels.count("HIGH")
-    medium_count = levels.count("MEDIUM")
-    low_count = levels.count("LOW")
-
+    # NASA event monitoring
     st.divider()
-    st.subheader("🚨 Disaster Risk Assessment")
+    st.subheader("🛰️ NASA Natural Events — India Region")
 
-    st.caption(
-        "Assessment generated: "
-        + datetime.now().strftime("%d %b %Y, %I:%M:%S %p")
-    )
+    nasa_events = nasa_data.get("events", [])
+    if nasa_events:
+        event_rows = []
+        for event in nasa_events:
+            categories = [
+                c.get("title", "") for c in event.get("categories", [])
+            ]
+            geometry = event.get("geometry", [])
+            latest_date = geometry[-1].get("date") if geometry else None
 
-    m1, m2, m3 = st.columns(3)
+            event_rows.append({
+                "Event": event.get("title", "Unnamed event"),
+                "Category": ", ".join(categories),
+                "Latest geometry date": latest_date,
+                "Status": "Open",
+                "Source": ", ".join(
+                    s.get("id", "") for s in event.get("sources", [])
+                )
+            })
 
-    m1.metric("🔴 High Risk", high_count)
-    m2.metric("🟠 Medium Risk", medium_count)
-    m3.metric("🟢 Low Risk", low_count)
-
-    if high_count > 0:
-        st.error(
-            "HIGH RISK CONDITIONS: Review affected categories "
-            "and follow official local guidance."
-        )
-    elif medium_count > 0:
-        st.warning(
-            "MODERATE CONDITIONS: Continue monitoring "
-            "and check official updates."
+        st.dataframe(
+            pd.DataFrame(event_rows),
+            use_container_width=True,
+            hide_index=True
         )
     else:
-        st.success(
-            "LOW RISK: No high or medium prototype thresholds were reached."
-        )
+        st.info("No open NASA EONET events returned for this region.")
 
-    st.subheader("Hazard-wise Results")
+    # Summary
+    st.divider()
+    st.subheader("📊 System Summary")
 
-    cards = st.columns(3)
-
-    for index, (name, (level, reason)) in enumerate(results):
-
-        with cards[index % 3]:
-
-            st.markdown(f"### {name}")
-
-            if level == "HIGH":
-                st.error(f"🔴 {level}")
-            elif level == "MEDIUM":
-                st.warning(f"🟠 {level}")
-            else:
-                st.success(f"🟢 {level}")
-
-            st.write(reason)
-
-    with st.expander("View environmental readings"):
-
-        st.write({
-            "Temperature (°C)": temperature,
-            "Humidity (%)": humidity,
-            "Precipitation (mm)": rainfall,
-            "Wind speed (km/h)": wind,
-            "Water level (m)": water,
-            "Soil moisture (%)": soil,
-            "Pressure (hPa)": pressure,
-            "Seismic activity reading": seismic
-        })
-
-    st.caption(
-        "Important: This is an educational prototype. "
-        "It does not predict earthquakes or replace official disaster alerts. "
-        "The earthquake feed shows recorded events and does not predict future events. "
-        "Weather readings are not physical IoT sensor measurements. "
-        "Thresholds require validation before real-world use."
+    high_count = sum(
+        1 for score, _ in hazards.values()
+        if risk_level(score) == "HIGH"
     )
-
-else:
-
-    st.info(
-        "Fetch weather data or enter environmental readings, "
-        "then click ANALYSE DISASTER RISKS."
+    medium_count = sum(
+        1 for score, _ in hazards.values()
+        if risk_level(score) == "MEDIUM"
     )
+    low_count = len(hazards) - high_count - medium_count
 
+    a, b, c = st.columns(3)
+    a.metric("HIGH", high_count)
+    b.metric("MEDIUM", medium_count)
+    c.metric("LOW", low_count)
 
-# ---------- FOOTER ----------
+    st.success("Live monitoring cycle completed.")
+
+except requests.exceptions.RequestException as e:
+    st.error(f"Unable to connect to a data source: {e}")
+except Exception as e:
+    st.error(f"Application error: {e}")
+
+# =========================================================
+# DISCLAIMER
+# =========================================================
 st.divider()
-
 st.caption(
-    "AI-Based Disaster Alert and Smart Response System "
-    "| Student Project Prototype"
+    "Educational prototype only. Risk scores are heuristic indicators, "
+    "not official warnings. ML anomaly detection identifies unusual "
+    "weather patterns; it does not predict disasters. "
+    "Use official government alerts and emergency services for decisions."
+)
+st.caption(
+    "Weather and flood data: Open-Meteo / GloFAS | "
+    "Earthquakes: USGS | Natural events: NASA EONET"
 )
