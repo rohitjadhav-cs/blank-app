@@ -1,5 +1,8 @@
-streamlit
-requests
-pandas
-numpy
-scikit-learn
+streamlit>=1.40
+requests>=2.31
+pandas>=2.1
+numpy>=1.26
+scikit-learn>=1.4
+plotly>=5.20
+folium>=0.16
+streamlit-folium>=0.20
