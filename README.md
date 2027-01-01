@@ -1,25 +1,47 @@
-# 🎈 Blank app template
+SENTINEL 🌍
 
-A simple Streamlit app template for you to modify!
+AI-Based Disaster Intelligence & Smart Response System
 
-[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://blank-app-template.streamlit.app/)
+SENTINEL is an intelligent disaster monitoring and response platform designed to assess environmental risks, monitor multiple hazards, and provide actionable situational awareness through an interactive dashboard.
 
-### How to run it on your own machine
+🚀 Key Features
 
-Prerequisite: install `uv` if you don't already have it.
+- Live Weather Intelligence — Fetches real-time weather information.
+- Multi-Hazard Monitoring — Assesses risks including floods, cyclones, wildfires and landslides.
+- Earthquake Monitoring — Tracks seismic activity using external data.
+- AI-Powered Analysis — Uses machine learning for anomaly detection and risk assessment.
+- Interactive Dashboard — Visualizes environmental conditions and hazard levels.
+- Location Intelligence — Supports location-based monitoring.
+- Response Centre — Presents useful disaster-response information.
 
-```
-$ curl -LsSf https://astral.sh/uv/install.sh | sh
-```
+🧠 Technologies Used
 
-1. Sync the dependencies
+- Python
+- Streamlit
+- Scikit-learn
+- Pandas & NumPy
+- Plotly
+- PyDeck
+- REST APIs
+- Open-Meteo, USGS and NASA EONET data
 
-   ```
-   $ uv sync
-   ```
+⚙️ Run Locally
 
-2. Run the app
+git clone https://github.com/rohitjadhav-cs/blank-app.git
+cd blank-app
+pip install -r requirements.txt
+streamlit run streamlit_app.py
 
-   ```
-   $ uv run streamlit run streamlit_app.py
-   ```
+🎯 Project Objective
+
+To explore how Artificial Intelligence, real-time environmental data and interactive mapping can support disaster awareness and smarter emergency-response planning.
+
+⚠️ Disclaimer
+
+SENTINEL is an educational project and decision-support prototype. It is not an official emergency warning system.
+
+👨‍💻 Developer
+
+Rohit Jadhav
+
+GitHub: "@rohitjadhav-cs" (https://github.com/rohitjadhav-cs)
