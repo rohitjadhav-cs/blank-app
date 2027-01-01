@@ -1,360 +1,749 @@
-"""AI-Based Disaster Alert and Smart Response System (keyless public data)."""
-from datetime import datetime, timedelta, timezone
-from html import escape
-import folium
-import numpy as np
-import pandas as pd
-import plotly.express as px
-import requests
+
 import streamlit as st
-from folium.plugins import MarkerCluster
+import requests
+import pandas as pd
+import plotly.graph_objects as go
+import folium
 from streamlit_folium import st_folium
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
-st.set_page_config(page_title="Disaster Alert & Response", layout="wide")
-st.markdown("""<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap');
-html,body,.stApp,h1,h2,h3,p,label,button,input{font-family:'IBM Plex Sans',system-ui,sans-serif}
-.card{background:#122440;border:1px solid #1F3A5F;border-left:6px solid var(--c);border-radius:10px;padding:14px 18px;margin-bottom:12px;min-height:150px}
-.card b{font-size:1.05rem}.lvl{color:var(--c);font-weight:700;font-size:1.5rem}.card small{color:#A9BCD6}
-[data-testid="stMetric"]{background:#122440;border-top:2px solid #2DD4BF;border-radius:8px;padding:12px}
-</style>""", unsafe_allow_html=True)
+# ---------------------------------------------------------
+# PAGE CONFIG
+# ---------------------------------------------------------
+st.set_page_config(
+    page_title="Disaster Intelligence | Global Monitor",
+    page_icon="🌍",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-COLORS = {"HIGH": "#F87171", "MEDIUM": "#FBBF24", "LOW": "#34D399", "UNKNOWN": "#94A3B8"}
-RANK = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
-TIPS = {
-    "Flood": "Move to higher ground if water rises. Never walk or drive through floodwater. Keep documents and medicines in a waterproof bag.",
-    "Cyclone and storm": "Stay indoors away from windows, secure loose objects, charge phones and follow evacuation orders.",
-    "Extreme heat": "Drink water often, avoid midday sun and check on children and older people. Confusion or fainting needs emergency care.",
-    "Extreme cold": "Limit time outdoors, wear layers and never heat rooms with charcoal or generators.",
-    "Wildfire weather": "Avoid open flames, clear dry material near buildings and be ready to leave. Follow local evacuation advice.",
-    "Earthquake activity": "During shaking: drop, cover and hold on. Afterwards expect aftershocks and leave damaged buildings.",
-    "Landslide conditions": "Stay away from steep slopes. Cracks, tilting trees or rumbling mean leave immediately.",
+# ---------------------------------------------------------
+# THEME
+# ---------------------------------------------------------
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'DM Sans', sans-serif;
 }
+.stApp {
+    background:
+      radial-gradient(circle at 80% 0%, rgba(23, 91, 122, .18), transparent 28%),
+      #08111f;
+    color: #e8f0fa;
+}
+.block-container {
+    padding-top: 1.5rem;
+    padding-bottom: 3rem;
+    max-width: 1600px;
+}
+h1, h2, h3 {
+    font-family: 'Space Grotesk', sans-serif !important;
+}
+.hero {
+    padding: 25px 28px;
+    border: 1px solid #24364b;
+    border-radius: 18px;
+    background: linear-gradient(120deg, #13263a, #101b2c 60%, #142c3a);
+    margin-bottom: 20px;
+}
+.hero-kicker {
+    color: #56d6c2;
+    letter-spacing: 2px;
+    font-size: 11px;
+    font-weight: 800;
+}
+.hero-title {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 31px;
+    font-weight: 700;
+    color: #f4f8ff;
+    margin: 7px 0 4px 0;
+}
+.hero-sub {
+    color: #9db0c6;
+    font-size: 14px;
+}
+.panel {
+    background: #101c2d;
+    border: 1px solid #24364b;
+    border-radius: 15px;
+    padding: 17px 18px;
+    margin-bottom: 12px;
+}
+.panel-label {
+    color: #8da4bc;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.1px;
+    text-transform: uppercase;
+}
+.panel-value {
+    color: #f4f8ff;
+    font-size: 27px;
+    font-weight: 700;
+    margin-top: 7px;
+}
+.panel-note {
+    color: #91a7bd;
+    font-size: 12px;
+    margin-top: 3px;
+}
+.section-title {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 19px;
+    font-weight: 700;
+    margin: 18px 0 10px 0;
+    color: #edf5ff;
+}
+.alert-card {
+    background: #111e30;
+    border: 1px solid #2a3c52;
+    border-left: 4px solid #4ba3d3;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 9px 0;
+}
+.alert-card.warning { border-left-color: #e9b44c; }
+.alert-card.critical { border-left-color: #e46b6b; }
+.alert-card.normal { border-left-color: #48b99b; }
+.alert-name { font-weight: 700; color: #f3f7fc; font-size: 15px; }
+.alert-desc { color: #a9bbce; font-size: 13px; margin-top: 5px; }
+.small-muted { color: #849bb2; font-size: 12px; }
+div[data-testid="stMetric"] {
+    background: #101c2d;
+    border: 1px solid #24364b;
+    padding: 15px;
+    border-radius: 14px;
+}
+div[data-testid="stMetricLabel"] { color: #9cb1c7; }
+div[data-testid="stMetricValue"] { color: #f4f8ff; }
+.stTextInput input {
+    background: #101c2d !important;
+    color: #f4f8ff !important;
+    border: 1px solid #30445c !important;
+}
+.stButton button {
+    border-radius: 9px;
+    border: 1px solid #2e7890;
+    background: #123b4c;
+    color: #eafaff;
+    font-weight: 700;
+}
+.stButton button:hover {
+    border-color: #55c7d2;
+    color: white;
+}
+footer { visibility: hidden; }
+</style>
+""", unsafe_allow_html=True)
 
-
-# ---------- data ----------
-def get_json(url, params=None):
-    r = requests.get(url, params=params, timeout=20, headers={"User-Agent": "college-pbl-disaster-dashboard/1.0"})
-    r.raise_for_status()
-    return r.json()
-
-
-def stamp():
-    return datetime.now(timezone.utc).strftime("%d %b %Y %H:%M UTC")
-
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def geocode(query):
-    """Open-Meteo first; OpenStreetMap Nominatim adds villages and 'town, state' searches."""
-    out, errors = [], []
-    name, _, extra = [s.strip() for s in query.partition(",")]
-    try:
-        for x in get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 15}).get("results", []):
-            place = ", ".join(filter(None, [x["name"], x.get("admin2"), x.get("admin1"), x.get("country")]))
-            if extra.lower() in place.lower():
-                out.append((place, x["latitude"], x["longitude"]))
-    except (requests.RequestException, ValueError):
-        errors.append("Open-Meteo")
-    if len(out) < 3 or extra:
-        try:
-            for x in get_json("https://nominatim.openstreetmap.org/search", {"q": query, "format": "jsonv2", "limit": 8, "accept-language": "en"}):
-                out.append((x["display_name"], float(x["lat"]), float(x["lon"])))
-        except (requests.RequestException, ValueError):
-            errors.append("OpenStreetMap")
-    if errors and not out:
-        raise requests.RequestException("Search services unavailable")  # not cached
-    return out
-
+# ---------------------------------------------------------
+# API HELPERS
+# ---------------------------------------------------------
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+USGS_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson"
 
 @st.cache_data(ttl=900, show_spinner=False)
-def weather(lat, lon):
-    data = get_json("https://api.open-meteo.com/v1/forecast", {
-        "latitude": lat, "longitude": lon, "timezone": "auto", "past_days": 92, "forecast_days": 3,
-        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_gusts_10m",
-        "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_gusts_10m",
-        "daily": "precipitation_sum,temperature_2m_max,wind_gusts_10m_max"})
-    return data, stamp()
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def river(lat, lon):
-    d = get_json("https://flood-api.open-meteo.com/v1/flood", {"latitude": lat, "longitude": lon, "daily": "river_discharge", "past_days": 30, "forecast_days": 7})
-    q = pd.to_numeric(pd.Series(d["daily"]["river_discharge"]), errors="coerce")
-    base, peak = q.iloc[:30].median(), q.iloc[30:].max()
-    # Small streams give unstable ratios, so ignore peaks under 50 m3/s
-    return (float(peak / base) if base > 0 and peak >= 50 else 1.0) if pd.notna(peak) and pd.notna(base) else None
-
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def relief(lat, lon):
-    """Height difference (m) across points about 2 km around the location."""
-    lats = [lat, lat + .02, lat - .02, lat, lat]
-    lons = [lon, lon, lon, lon + .02, lon - .02]
-    e = get_json("https://api.open-meteo.com/v1/elevation", {"latitude": ",".join(map(str, lats)), "longitude": ",".join(map(str, lons))})["elevation"]
-    return max(e) - min(e)
-
-
-def km(a, b, c, d):
-    a, b, c, d = map(np.radians, (a, b, c, d))
-    h = np.sin((c - a) / 2) ** 2 + np.cos(a) * np.cos(c) * np.sin((d - b) / 2) ** 2
-    return float(12742 * np.arcsin(np.sqrt(h)))
-
+def search_places(query):
+    params = {
+        "name": query,
+        "count": 10,
+        "language": "en",
+        "format": "json"
+    }
+    response = requests.get(GEOCODE_URL, params=params, timeout=15)
+    response.raise_for_status()
+    return response.json().get("results", [])
 
 @st.cache_data(ttl=600, show_spinner=False)
-def quakes(lat=None, lon=None):
-    p = {"format": "geojson", "starttime": (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S"), "minmagnitude": 4.5, "limit": 500}
-    if lat is not None:
-        p.update(latitude=lat, longitude=lon, maxradiuskm=500, minmagnitude=2.5)
-    rows = []
-    for f in get_json("https://earthquake.usgs.gov/fdsnws/event/1/query", p)["features"]:
-        x, g = f["properties"], f["geometry"]["coordinates"]
-        rows.append({"Category": "Earthquakes", "Event": x.get("title"), "Magnitude": x.get("mag"), "Date": pd.to_datetime(x["time"], unit="ms", utc=True).strftime("%Y-%m-%d %H:%M"), "lat": g[1], "lon": g[0], "Source": x.get("url")})
-    return rows, stamp()
+def get_weather(latitude, longitude):
+    params = {
+        "latitude": latitude,
+        "longitude": longitude,
+        "current": (
+            "temperature_2m,relative_humidity_2m,"
+            "apparent_temperature,is_day,precipitation,"
+            "rain,showers,snowfall,weather_code,"
+            "cloud_cover,pressure_msl,surface_pressure,"
+            "wind_speed_10m,wind_direction_10m,"
+            "wind_gusts_10m"
+        ),
+        "hourly": (
+            "temperature_2m,precipitation_probability,"
+            "precipitation,wind_speed_10m,"
+            "wind_gusts_10m,relative_humidity_2m"
+        ),
+        "daily": (
+            "weather_code,temperature_2m_max,temperature_2m_min,"
+            "precipitation_sum,wind_speed_10m_max"
+        ),
+        "forecast_days": 3,
+        "timezone": "auto"
+    }
+    response = requests.get(FORECAST_URL, params=params, timeout=20)
+    response.raise_for_status()
+    return response.json()
 
+@st.cache_data(ttl=300, show_spinner=False)
+def get_earthquakes():
+    response = requests.get(USGS_URL, timeout=20)
+    response.raise_for_status()
+    return response.json()
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def eonet():
+# ---------------------------------------------------------
+# WEATHER TEXT
+# ---------------------------------------------------------
+def weather_description(code):
+    descriptions = {
+        0: "Clear sky",
+        1: "Mainly clear",
+        2: "Partly cloudy",
+        3: "Overcast",
+        45: "Fog",
+        48: "Depositing rime fog",
+        51: "Light drizzle",
+        53: "Moderate drizzle",
+        55: "Dense drizzle",
+        61: "Slight rain",
+        63: "Moderate rain",
+        65: "Heavy rain",
+        71: "Slight snow",
+        73: "Moderate snow",
+        75: "Heavy snow",
+        80: "Rain showers",
+        81: "Moderate rain showers",
+        82: "Violent rain showers",
+        95: "Thunderstorm",
+        96: "Thunderstorm with hail",
+        99: "Severe thunderstorm with hail"
+    }
+    return descriptions.get(code, "Weather conditions unavailable")
+
+def safe_float(value, default=0):
+    try:
+        if value is None:
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+# ---------------------------------------------------------
+# EXPLAINABLE WEATHER SCREENING
+# ---------------------------------------------------------
+def assess_hazards(weather):
+    current = weather.get("current", {})
+    hourly = weather.get("hourly", {})
+
+    temp = safe_float(current.get("temperature_2m"))
+    humidity = safe_float(current.get("relative_humidity_2m"))
+    rain = safe_float(current.get("rain"))
+    precipitation = safe_float(current.get("precipitation"))
+    wind = safe_float(current.get("wind_speed_10m"))
+    gust = safe_float(current.get("wind_gusts_10m"))
+    pressure = safe_float(current.get("pressure_msl"))
+    code = int(safe_float(current.get("weather_code"), -1))
+
+    # Short-term rainfall accumulation from available hourly forecast.
+    hourly_rain = hourly.get("precipitation", [])[:6]
+    next_six_rain = sum(safe_float(x) for x in hourly_rain)
+
+    results = []
+
+    # FLOOD / HEAVY RAIN SCREENING
+    flood_reasons = []
+    if next_six_rain >= 40:
+        flood_reasons.append(
+            f"Forecast precipitation totals about {next_six_rain:.1f} mm over the next six hourly periods."
+        )
+    if precipitation >= 15 or rain >= 15:
+        flood_reasons.append(
+            f"Current precipitation is {max(precipitation, rain):.1f} mm for the reported interval."
+        )
+    if code in [65, 82, 95, 96, 99]:
+        flood_reasons.append("Current weather code indicates heavy rain showers or a thunderstorm.")
+
+    if flood_reasons:
+        results.append({
+            "hazard": "Heavy rainfall / possible flood conditions",
+            "level": "Advisory – Monitor Conditions",
+            "class": "warning",
+            "reasons": flood_reasons,
+            "action": "Monitor local official rainfall and flood bulletins. Avoid flooded roads and low-lying areas."
+        })
+    else:
+        results.append({
+            "hazard": "Heavy rainfall / possible flood conditions",
+            "level": "No strong weather signal detected",
+            "class": "normal",
+            "reasons": ["The available weather indicators did not cross this app's screening thresholds."],
+            "action": "Continue monitoring local conditions. This does not rule out a flood."
+        })
+
+    # HIGH WIND / CYCLONE-RELATED WEATHER SCREENING
+    wind_reasons = []
+    if wind >= 50:
+        wind_reasons.append(f"Sustained wind speed is {wind:.1f} km/h.")
+    if gust >= 70:
+        wind_reasons.append(f"Wind gusts are reported at {gust:.1f} km/h.")
+    if pressure and pressure <= 990:
+        wind_reasons.append(f"Mean sea-level pressure is relatively low at {pressure:.1f} hPa.")
+
+    if wind_reasons:
+        results.append({
+            "hazard": "High wind / severe storm conditions",
+            "level": "Warning – Check Official Updates",
+            "class": "warning",
+            "reasons": wind_reasons,
+            "action": "Secure loose outdoor objects and follow official meteorological advisories."
+        })
+    else:
+        results.append({
+            "hazard": "High wind / severe storm conditions",
+            "level": "No strong weather signal detected",
+            "class": "normal",
+            "reasons": ["Current wind indicators are below the app's screening thresholds."],
+            "action": "Check official weather bulletins for cyclone or storm warnings."
+        })
+
+    # FIRE WEATHER SCREENING — NOT ACTIVE FIRE DETECTION
+    fire_reasons = []
+    if temp >= 35:
+        fire_reasons.append(f"High air temperature: {temp:.1f} °C.")
+    if humidity <= 30:
+        fire_reasons.append(f"Low relative humidity: {humidity:.0f}%.")
+    if wind >= 25:
+        fire_reasons.append(f"Wind speed may support rapid fire spread: {wind:.1f} km/h.")
+
+    if len(fire_reasons) >= 2:
+        results.append({
+            "hazard": "Fire-weather conditions",
+            "level": "Advisory – Elevated Fire Weather",
+            "class": "warning",
+            "reasons": fire_reasons,
+            "action": "Avoid open burning and report smoke or fire to local emergency services."
+        })
+    else:
+        results.append({
+            "hazard": "Fire-weather conditions",
+            "level": "No strong weather signal detected",
+            "class": "normal",
+            "reasons": ["Temperature, humidity and wind do not jointly indicate elevated fire weather."],
+            "action": "This module does not detect active fires or satellite hotspots."
+        })
+
+    # LANDSLIDE-RELEVANT RAINFALL SCREENING
+    slide_reasons = []
+    if next_six_rain >= 50:
+        slide_reasons.append(
+            f"High short-term rainfall forecast: {next_six_rain:.1f} mm across the next six hourly periods."
+        )
+    if code in [65, 82, 95, 96, 99]:
+        slide_reasons.append("Heavy rain or thunderstorm conditions are currently reported.")
+
+    if slide_reasons:
+        results.append({
+            "hazard": "Rainfall-related landslide screening",
+            "level": "Advisory – Monitor Slopes",
+            "class": "warning",
+            "reasons": slide_reasons,
+            "action": "Follow local administration guidance. Keep away from unstable slopes and reported landslide zones."
+        })
+    else:
+        results.append({
+            "hazard": "Rainfall-related landslide screening",
+            "level": "No strong weather signal detected",
+            "class": "normal",
+            "reasons": ["Rainfall indicators alone do not currently cross the screening thresholds."],
+            "action": "Local terrain, soil and slope data are not included in this assessment."
+        })
+
+    return results
+
+# ---------------------------------------------------------
+# EARTHQUAKE DATA
+# ---------------------------------------------------------
+def earthquake_dataframe(geojson):
     rows = []
-    for e in get_json("https://eonet.gsfc.nasa.gov/api/v3/events", {"status": "open", "days": 30, "limit": 500})["events"]:
-        if not e.get("geometry"):
+    for feature in geojson.get("features", []):
+        props = feature.get("properties", {}) or {}
+        geometry = feature.get("geometry", {}) or {}
+        coords = geometry.get("coordinates", [None, None, None])
+        if len(coords) < 2:
             continue
-        g = e["geometry"][-1]
-        c = g["coordinates"]
-        while isinstance(c[0], list):  # polygon: use first vertex
-            c = c[0]
-        src = e.get("sources") or [{}]
-        rows.append({"Category": e["categories"][0]["title"], "Event": e["title"], "Magnitude": g.get("magnitudeValue"), "Date": g["date"][:10], "lat": c[1], "lon": c[0], "Source": src[0].get("url") or e.get("link")})
-    return rows, stamp()
+        rows.append({
+            "place": props.get("place") or "Location unavailable",
+            "magnitude": props.get("mag"),
+            "time": props.get("time"),
+            "latitude": coords[1],
+            "longitude": coords[0],
+            "depth_km": coords[2] if len(coords) > 2 else None,
+            "url": props.get("url")
+        })
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["time"] = pd.to_datetime(df["time"], unit="ms", utc=True)
+        df["magnitude"] = pd.to_numeric(df["magnitude"], errors="coerce")
+        df["depth_km"] = pd.to_numeric(df["depth_km"], errors="coerce")
+    return df
 
+# ---------------------------------------------------------
+# HEADER
+# ---------------------------------------------------------
+st.markdown("""
+<div class="hero">
+  <div class="hero-kicker">GLOBAL DISASTER INTELLIGENCE PLATFORM</div>
+  <div class="hero-title">🌍 Disaster Alert & Smart Response</div>
+  <div class="hero-sub">
+    Live environmental monitoring · Multi-hazard screening · Earthquake intelligence · Explainable alerts
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
-def safe(fn, *args):
-    try:
-        return fn(*args)
-    except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
-        return None
-
-
-# ---------- risk rules ----------
-def level(value, medium, high):
-    if value is None or pd.isna(value):
-        return "UNKNOWN"
-    return "HIGH" if value >= high else "MEDIUM" if value >= medium else "LOW"
-
-
-def worst(*levels):
-    top = max(levels, key=RANK.get)
-    # Missing data must never be reported as LOW
-    return "UNKNOWN" if top == "LOW" and "UNKNOWN" in levels else top
-
-
-def fmt(v, unit=""):
-    return "n/a" if v is None or pd.isna(v) else f"{v:.1f}{unit}"
-
-
-def assess(w, ratio, slope, local_q, events, lat, lon):
-    h = pd.DataFrame(w["hourly"])
-    t = pd.to_datetime(h.pop("time"))
-    h = h.apply(pd.to_numeric, errors="coerce")
-    now = pd.to_datetime(w["current"]["time"])
-    past = h[(t > now - pd.Timedelta("72h")) & (t <= now)]
-    nxt = h[(t > now) & (t <= now + pd.Timedelta("24h"))]
-    r72, r24 = past.precipitation.sum(min_count=60), nxt.precipitation.sum(min_count=20)
-    gust, hot, cold = nxt.wind_gusts_10m.max(), nxt.apparent_temperature.max(), nxt.apparent_temperature.min()
-    temp, rh = nxt.temperature_2m.max(), nxt.relative_humidity_2m.min()
-    out = {}
-
-    def add(name, lv, reading, rule):
-        out[name] = {"level": lv, "reading": reading, "rule": rule}
-
-    lv = worst(level(r24, 64.5, 115), level(r72, 100, 200))
-    if ratio is not None:
-        lv = worst(lv, level(ratio, 2, 3))
-    add("Flood", lv, f"Rain: {fmt(r24, ' mm')} next 24 h, {fmt(r72, ' mm')} past 72 h. River flow ratio: {fmt(ratio, 'x')}", "MEDIUM: 24 h ≥64.5 mm, 72 h ≥100 mm or river ≥2x. HIGH: ≥115 mm, ≥200 mm or ≥3x.")
-
-    def near(cat):
-        return min((km(lat, lon, e["lat"], e["lon"]) for e in events or [] if e["Category"] == cat), default=None)
-
-    d = near("Severe Storms")
-    lv = level(gust, 60, 90)
-    if d is not None and d <= 800:
-        lv = worst(lv, "HIGH" if d <= 300 else "MEDIUM")
-    add("Cyclone and storm", lv, f"Peak gust {fmt(gust, ' km/h')}. Nearest NASA storm: {fmt(d, ' km')}", "MEDIUM: gust ≥60 km/h or storm within 800 km. HIGH: ≥90 km/h or within 300 km.")
-    add("Extreme heat", level(hot, 40, 46), f"Peak feels-like {fmt(hot, ' °C')}", "MEDIUM ≥40 °C, HIGH ≥46 °C (next 24 h).")
-    add("Extreme cold", level(-cold, 15, 30), f"Lowest feels-like {fmt(cold, ' °C')}", "MEDIUM ≤-15 °C, HIGH ≤-30 °C (next 24 h).")
-
-    if pd.isna(temp) or pd.isna(rh) or pd.isna(gust):
-        lv = "UNKNOWN"
-    elif temp >= 35 and rh <= 20 and gust >= 40:
-        lv = "HIGH"
-    else:
-        lv = "MEDIUM" if temp >= 30 and rh <= 30 else "LOW"
-    d = near("Wildfires")
-    if d is not None and d <= 100:
-        lv = worst(lv, "HIGH" if d <= 25 else "MEDIUM")
-    add("Wildfire weather", lv, f"Max {fmt(temp, ' °C')}, min humidity {fmt(rh, '%')}, gust {fmt(gust, ' km/h')}. Nearest listed fire: {fmt(d, ' km')}", "MEDIUM: ≥30 °C and humidity ≤30%, or fire within 100 km. HIGH: ≥35 °C, ≤20% and gust ≥40, or fire within 25 km.")
-
-    if local_q is None:
-        lv, reading = "UNKNOWN", "USGS unavailable"
-    else:
-        hits = [(q["Magnitude"] or 0, km(lat, lon, q["lat"], q["lon"])) for q in local_q]
-        lv = "HIGH" if any(m >= 5.5 and d <= 300 for m, d in hits) else "MEDIUM" if any(m >= 4.5 or (m >= 4 and d <= 150) for m, d in hits) else "LOW"
-        reading = f"{len(hits)} quakes (M2.5+) within 500 km in 7 days; largest M{max((m for m, _ in hits), default=0):.1f}"
-    add("Earthquake activity", lv, reading, "Recent activity, NOT a prediction. HIGH: M5.5+ within 300 km. MEDIUM: M4.5+ within 500 km or M4+ within 150 km.")
-
-    if pd.isna(r72) or slope is None:
-        lv = "UNKNOWN"
-    elif r72 >= 150 and slope >= 150:
-        lv = "HIGH"
-    else:
-        lv = "MEDIUM" if r72 >= 75 and slope >= 80 else "LOW"
-    add("Landslide conditions", lv, f"72 h rain {fmt(r72, ' mm')}, terrain relief {fmt(slope, ' m')}", "MEDIUM: ≥75 mm and relief ≥80 m. HIGH: ≥150 mm and ≥150 m. Soil type is not considered.")
-    return out
-
-
-def anomalies(w):
-    d = pd.DataFrame(w["daily"]).set_index("time").apply(pd.to_numeric, errors="coerce").dropna()
-    d.index = pd.to_datetime(d.index)
-    today = pd.to_datetime(w["current"]["time"]).normalize()
-    base, new = d[d.index < today], d[d.index >= today].copy()
-    if len(base) < 30 or new.empty:
-        return None
-    mad = (base - base.median()).abs().median() * 1.4826
-    z = (new - base.median()) / mad.where(mad > 0, base.std().replace(0, 1)).replace(0, 1)
-    try:
-        from sklearn.ensemble import IsolationForest
-        model = IsolationForest(contamination=0.05, random_state=42).fit(base)
-        flags, method = model.predict(new[base.columns]) == -1, "Isolation Forest"
-    except Exception:  # optional ML: fall back to statistics
-        flags, method = (z.abs() > 3).any(axis=1).to_numpy(), "robust z-score fallback"
-    return new, z, base, flags, method
-
-
-def cards(items):
-    cols = st.columns(3)
-    for i, (name, r) in enumerate(items):
-        cols[i % 3].markdown(f'<div class="card" style="--c:{COLORS[r["level"]]}"><b>{name}</b><div class="lvl">{r["level"]}</div><small>{escape(r["reading"])}</small></div>', unsafe_allow_html=True)
-
-
-def table(rows):
-    if rows:
-        st.dataframe(pd.DataFrame(rows), hide_index=True, column_config={"Source": st.column_config.LinkColumn("Source", display_text="Open")})
-    else:
-        st.info("No events returned.")
-
-
-def chart(fig):
-    fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0F1E36", font_color="#E6EEF8", height=320, margin=dict(l=10, r=10, t=45, b=10))
-    st.plotly_chart(fig)
-
-
-# ---------- location picker ----------
-st.session_state.setdefault("place", ("Nagpur, Maharashtra, India", 21.1458, 79.0882))
+# ---------------------------------------------------------
+# SIDEBAR
+# ---------------------------------------------------------
 with st.sidebar:
-    st.header("Location")
-    with st.form("search"):
-        query = st.text_input("City, town or village", placeholder="e.g. Ramtek, Maharashtra")
-        if st.form_submit_button("Search") and len(query.strip()) > 1:
-            found = safe(geocode, query.strip())
-            st.session_state.matches = found or []
-            if not found:
-                st.warning("Search service unavailable. Try again or enter coordinates." if found is None else "No match. Try 'town, state' or enter coordinates.")
-    if st.session_state.get("matches"):
-        pick = st.selectbox("Choose the correct match", st.session_state.matches, format_func=lambda m: f"{m[0]} ({m[1]:.3f}, {m[2]:.3f})")
-        if st.button("Load this location", type="primary"):
-            st.session_state.place = pick
-    with st.expander("Enter coordinates"):
-        a = st.number_input("Latitude", -90.0, 90.0, 21.1458, format="%.4f")
-        b = st.number_input("Longitude", -180.0, 180.0, 79.0882, format="%.4f")
-        if st.button("Use coordinates"):
-            st.session_state.place = (f"Point {a:.4f}, {b:.4f}", a, b)
-    if st.button("Refresh live data"):
-        st.cache_data.clear()
-    st.caption("Search: Open-Meteo, © OpenStreetMap contributors. In an emergency call your local number (112 in India and the EU).")
+    st.markdown("## 🌐 Control Centre")
+    st.caption("Global location monitoring")
 
-name, lat, lon = st.session_state.place
-st.title("Disaster Alert & Smart Response")
-st.write(f"**{name}** ({lat:.4f}, {lon:.4f})")
-st.caption("Automated risk estimates, not official warnings. Follow your meteorological department and disaster authority.")
+    city_query = st.text_input(
+        "Search city or town",
+        value="Pune",
+        placeholder="Enter any city, town or place..."
+    )
 
-with st.spinner("Fetching live data"):
-    wx = safe(weather, lat, lon)
-    ratio, slope = safe(river, lat, lon), safe(relief, lat, lon)
-    lq, gq, ev = safe(quakes, lat, lon), safe(quakes), safe(eonet)
-if not wx:
-    st.error("Open-Meteo weather is unavailable right now. Global events still work; press Refresh to retry.")
-events = ev[0] if ev else None
-world = (gq[0] if gq else []) + (events or [])
-risks = safe(assess, wx[0], ratio, slope, lq[0] if lq else None, events, lat, lon) if wx else None
-for label, res in [("USGS", gq), ("NASA EONET", ev)]:
-    if not res:
-        st.warning(f"{label} is temporarily unavailable.")
+    search_clicked = st.button("🔎 Search location", use_container_width=True)
 
-overview, analysis, live_map, feed, ai = st.tabs(["Overview", "Hazard Analysis", "Live Map", "Global Events", "AI Insights"])
-with overview:
-    if wx and risks:
-        c = wx[0]["current"]
-        metrics = [("Temperature", "temperature_2m", "°C"), ("Feels like", "apparent_temperature", "°C"), ("Humidity", "relative_humidity_2m", "%"), ("Rain now", "precipitation", "mm"), ("Wind", "wind_speed_10m", "km/h"), ("Gusts", "wind_gusts_10m", "km/h")]
-        for col, (label, key, unit) in zip(st.columns(6), metrics):
-            col.metric(label, fmt(c.get(key), f" {unit}"))
-        st.caption(f"Open-Meteo model data for {c['time']} local time. Fetched {wx[1]}.")
-        overall = worst(*[r["level"] for r in risks.values()])
-        flagged = [k for k, r in risks.items() if r["level"] in ("HIGH", "MEDIUM")]
-        st.subheader(f"Overall risk estimate: {overall}")
-        st.write("Elevated: " + ", ".join(flagged) if flagged else "No elevated hazard in the available data.")
-        cards(risks.items())
-        for k in flagged:
-            st.warning(f"**{k}:** {TIPS[k]}")
-    st.subheader("Recent global events")
-    table(sorted(world, key=lambda e: e["Date"], reverse=True)[:8])
-with analysis:
-    if risks:
-        for k, r in risks.items():
-            with st.expander(f"{k}: {r['level']}", expanded=r["level"] in ("HIGH", "MEDIUM")):
-                st.markdown(f"**Readings:** {r['reading']}\n\n**Thresholds:** {r['rule']}\n\n**Safety response:** {TIPS[k]}")
-        h = pd.DataFrame(wx[0]["hourly"])
-        h["time"] = pd.to_datetime(h["time"])
-        h = h[h.time >= pd.to_datetime(wx[0]["current"]["time"]) - pd.Timedelta("3D")]
-        for col, title, limit in [("precipitation", "Hourly rain (mm)", None), ("apparent_temperature", "Feels-like temperature (°C)", 40), ("wind_gusts_10m", "Wind gusts (km/h)", 60), ("relative_humidity_2m", "Humidity (%)", None)]:
-            fig = px.line(h, x="time", y=col, title=title + ": past 3 days and forecast", color_discrete_sequence=["#2DD4BF"])
-            if limit:
-                fig.add_hline(y=limit, line_dash="dash", line_color="#FBBF24")
-            chart(fig)
-        st.caption("Thresholds are simplified, project-chosen values and have not been locally validated.")
+    if "selected_place" not in st.session_state:
+        st.session_state.selected_place = {
+            "name": "Pune",
+            "country": "India",
+            "latitude": 18.5204,
+            "longitude": 73.8567,
+            "timezone": "Asia/Kolkata"
+        }
+
+    if search_clicked:
+        if city_query.strip():
+            try:
+                places = search_places(city_query.strip())
+                if places:
+                    st.session_state.search_results = places
+                else:
+                    st.session_state.search_results = []
+                    st.warning("No matching location found. Try another spelling.")
+            except requests.RequestException:
+                st.error("Location search is temporarily unavailable.")
+
+    places = st.session_state.get("search_results", [])
+    if places:
+        labels = [
+            f"{p.get('name', 'Unknown')}, {p.get('admin1', '')}, {p.get('country', '')}"
+            for p in places
+        ]
+        selected_label = st.selectbox("Choose matching location", labels)
+        selected_index = labels.index(selected_label)
+        p = places[selected_index]
+        if st.button("Use this location", use_container_width=True):
+            st.session_state.selected_place = {
+                "name": p.get("name", "Unknown"),
+                "country": p.get("country", ""),
+                "latitude": p["latitude"],
+                "longitude": p["longitude"],
+                "timezone": p.get("timezone", "UTC")
+            }
+            st.session_state.search_results = []
+            st.rerun()
+
+    st.divider()
+    st.markdown("### Selected location")
+    place = st.session_state.selected_place
+    st.markdown(f"**{place['name']}**")
+    st.caption(place.get("country", ""))
+    st.caption(
+        f"Lat {place['latitude']:.3f} · Lon {place['longitude']:.3f}"
+    )
+    st.divider()
+    st.caption("Data providers")
+    st.markdown("- Open-Meteo")
+    st.markdown("- USGS Earthquake Hazards")
+    st.caption("Public data · No paid map key required")
+
+# ---------------------------------------------------------
+# FETCH SELECTED LOCATION DATA
+# ---------------------------------------------------------
+place = st.session_state.selected_place
+
+try:
+    with st.spinner("Retrieving live environmental data..."):
+        weather = get_weather(place["latitude"], place["longitude"])
+    weather_error = None
+except requests.RequestException as e:
+    weather = None
+    weather_error = str(e)
+
+try:
+    with st.spinner("Loading global earthquake feed..."):
+        earthquake_json = get_earthquakes()
+    earthquake_error = None
+    eq_df = earthquake_dataframe(earthquake_json)
+except (requests.RequestException, ValueError, KeyError) as e:
+    earthquake_error = str(e)
+    eq_df = pd.DataFrame()
+
+# ---------------------------------------------------------
+# LIVE WEATHER DASHBOARD
+# ---------------------------------------------------------
+st.markdown('<div class="section-title">01 / Live environmental overview</div>', unsafe_allow_html=True)
+
+if weather is None:
+    st.error("Live weather data could not be retrieved. Check your internet connection and retry.")
+    st.caption(weather_error)
+else:
+    current = weather.get("current", {})
+    units = weather.get("current_units", {})
+    weather_code = int(safe_float(current.get("weather_code"), -1))
+    current_time = current.get("time", "Unavailable")
+
+    st.markdown(
+        f"**{place['name']}, {place['country']}**  ·  "
+        f"{weather_description(weather_code)}  ·  "
+        f"Updated: `{current_time}`"
+    )
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric(
+        "Temperature",
+        f"{safe_float(current.get('temperature_2m')):.1f} °C",
+        f"Feels {safe_float(current.get('apparent_temperature')):.1f} °C"
+    )
+    c2.metric(
+        "Humidity",
+        f"{safe_float(current.get('relative_humidity_2m')):.0f}%"
+    )
+    c3.metric(
+        "Wind speed",
+        f"{safe_float(current.get('wind_speed_10m')):.1f} km/h"
+    )
+    c4.metric(
+        "Wind gusts",
+        f"{safe_float(current.get('wind_gusts_10m')):.1f} km/h"
+    )
+    c5.metric(
+        "Pressure",
+        f"{safe_float(current.get('pressure_msl')):.0f} hPa"
+    )
+
+    # -----------------------------------------------------
+    # FORECAST CHART
+    # -----------------------------------------------------
+    st.markdown('<div class="section-title">02 / Short-term forecast</div>', unsafe_allow_html=True)
+
+    hourly = weather.get("hourly", {})
+    forecast_df = pd.DataFrame({
+        "time": pd.to_datetime(hourly.get("time", [])),
+        "Temperature (°C)": hourly.get("temperature_2m", []),
+        "Rain probability (%)": hourly.get("precipitation_probability", []),
+        "Rain (mm)": hourly.get("precipitation", []),
+        "Wind (km/h)": hourly.get("wind_speed_10m", [])
+    }).head(24)
+
+    if not forecast_df.empty:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=forecast_df["time"],
+            y=forecast_df["Temperature (°C)"],
+            name="Temperature",
+            mode="lines",
+            line=dict(width=3, color="#54c7d9"),
+            yaxis="y"
+        ))
+        fig.add_trace(go.Bar(
+            x=forecast_df["time"],
+            y=forecast_df["Rain (mm)"],
+            name="Rainfall",
+            marker_color="rgba(73, 142, 214, .55)",
+            yaxis="y2"
+        ))
+        fig.update_layout(
+            height=330,
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(color="#b8c9dc"),
+            margin=dict(l=10, r=10, t=20, b=10),
+            legend=dict(orientation="h", y=1.12),
+            xaxis=dict(showgrid=False, title="Local forecast time"),
+            yaxis=dict(title="Temperature °C", gridcolor="#26374b"),
+            yaxis2=dict(
+                title="Rainfall mm",
+                overlaying="y",
+                side="right",
+                showgrid=False
+            )
+        )
+        st.plotly_chart(fig, use_container_width=True)
     else:
-        st.info("Hazard analysis needs weather data.")
-with live_map:
-    m = folium.Map(location=[lat, lon], zoom_start=5, tiles="OpenStreetMap")
-    overall = worst(*[r["level"] for r in risks.values()]) if risks else "UNKNOWN"
-    folium.Marker([lat, lon], tooltip=escape(f"{name}: {overall}"), icon=folium.Icon(color={"HIGH": "red", "MEDIUM": "orange", "LOW": "green"}.get(overall, "gray"))).add_to(m)
-    cluster = MarkerCluster().add_to(m)
-    hues = {"Earthquakes": "#7C3AED", "Wildfires": "#DC2626", "Severe Storms": "#0369A1", "Volcanoes": "#92400E", "Floods": "#2563EB"}
-    for e in world:
-        folium.CircleMarker([e["lat"], e["lon"]], radius=7, color=hues.get(e["Category"], "#475569"), fill=True, fill_opacity=.8, popup=folium.Popup(escape(f"{e['Category']}: {e['Event']} ({e['Date']})"), max_width=280)).add_to(cluster)
-    st_folium(m, height=560, use_container_width=True, returned_objects=[])
-    st.caption("Purple: earthquake. Red: wildfire. Blue: storm or flood. Brown: volcano. Grey: other. Pin colour shows overall estimate.")
-with feed:
-    st.subheader("Earthquakes, M4.5+, past 7 days (USGS)")
-    st.caption(f"Fetched {gq[1]}" if gq else "Unavailable")
-    table(gq[0] if gq else [])
-    st.subheader("Open natural events, past 30 days (NASA EONET)")
-    st.caption(f"Fetched {ev[1]}. Coverage is selective; absence of an event does not mean safety." if ev else "Unavailable")
-    cats = sorted({e["Category"] for e in events or []})
-    chosen = st.multiselect("Categories", cats, default=cats)
-    table([e for e in events or [] if e["Category"] in chosen])
-with ai:
-    result = safe(anomalies, wx[0]) if wx else None
-    if result:
-        new, z, base, flags, method = result
-        st.subheader("Is the coming weather unusual for the last three months?")
-        st.caption(f"Method: {method}, trained on {len(base)} recent days at this location.")
-        labels = {"precipitation_sum": "rain", "temperature_2m_max": "maximum temperature", "wind_gusts_10m_max": "peak gust"}
-        for (day, row), flag in zip(new.iterrows(), flags):
-            key = z.loc[day].abs().idxmax()
-            st.write(f"**{day:%d %b}: {'Unusual' if flag else 'Typical'}.** Largest departure is {labels[key]}: {row[key]:.1f} against a median of {base[key].median():.1f}.")
-        for col, label in labels.items():
-            fig = px.line(pd.concat([base, new]), y=col, title=f"Daily {label}", color_discrete_sequence=["#2DD4BF"])
-            fig.add_vline(x=new.index[0], line_dash="dot")
-            chart(fig)
+        st.info("Hourly forecast is currently unavailable.")
+
+    # -----------------------------------------------------
+    # HAZARD SCREENING
+    # -----------------------------------------------------
+    st.markdown('<div class="section-title">03 / Multi-hazard intelligence</div>', unsafe_allow_html=True)
+    st.caption(
+        "Rule-based screening of available weather indicators. "
+        "These results are not official warnings or confirmed incidents."
+    )
+
+    hazard_results = assess_hazards(weather)
+
+    for item in hazard_results:
+        css_class = item["class"]
+        reasons = "".join([f"<li>{r}</li>" for r in item["reasons"]])
+        st.markdown(f"""
+        <div class="alert-card {css_class}">
+          <div class="alert-name">{item['hazard']}</div>
+          <div style="margin-top:5px;color:#d5e3f1;font-weight:700;">
+            {item['level']}
+          </div>
+          <div class="alert-desc">
+            <b>Evidence considered</b>
+            <ul>{reasons}</ul>
+            <b>Suggested response:</b> {item['action']}
+          </div>
+          <div class="small-muted" style="margin-top:8px;">
+            Status: AI weather screening · Not independently verified
+          </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+# ---------------------------------------------------------
+# EARTHQUAKE INTELLIGENCE
+# ---------------------------------------------------------
+st.markdown('<div class="section-title">04 / Global earthquake intelligence</div>', unsafe_allow_html=True)
+
+if earthquake_error:
+    st.warning("The USGS earthquake feed is temporarily unavailable.")
+else:
+    if eq_df.empty:
+        st.info("No earthquake records were returned by the feed.")
     else:
-        st.info("Not enough data for anomaly detection.")
-    st.info("Limitations: unusual does not mean dangerous. The model has no disaster labels, has no validated accuracy, ignores seasonal change and does not alter hazard levels.")
+        significant = eq_df[eq_df["magnitude"].notna()].copy()
+        e1, e2, e3 = st.columns(3)
+        e1.metric("Events in feed", len(eq_df))
+        e2.metric(
+            "Magnitude 4.5+",
+            int((significant["magnitude"] >= 4.5).sum())
+        )
+        e3.metric(
+            "Largest reported magnitude",
+            f"{significant['magnitude'].max():.1f}"
+            if not significant.empty else "N/A"
+        )
+
+        display_eq = significant.sort_values(
+            "time", ascending=False
+        ).head(12).copy()
+        if not display_eq.empty:
+            display_eq["time"] = display_eq["time"].dt.strftime("%Y-%m-%d %H:%M UTC")
+            display_eq = display_eq.rename(columns={
+                "place": "Location",
+                "magnitude": "Magnitude",
+                "time": "Time",
+                "depth_km": "Depth (km)"
+            })
+            st.dataframe(
+                display_eq[["Location", "Magnitude", "Depth (km)", "Time"]],
+                use_container_width=True,
+                hide_index=True
+            )
+
+# ---------------------------------------------------------
+# GLOBAL MAP
+# ---------------------------------------------------------
+st.markdown('<div class="section-title">05 / Interactive global situation map</div>', unsafe_allow_html=True)
+st.caption("OpenStreetMap base layer · Selected location and recent USGS earthquake events")
+
+map_obj = folium.Map(
+    location=[place["latitude"], place["longitude"]],
+    zoom_start=5,
+    tiles="OpenStreetMap",
+    control_scale=True
+)
+
+folium.Marker(
+    [place["latitude"], place["longitude"]],
+    tooltip=f"Selected monitoring location: {place['name']}",
+    popup=f"<b>{place['name']}, {place['country']}</b><br>Weather monitoring location",
+    icon=folium.Icon(color="blue", icon="info-sign")
+).add_to(map_obj)
+
+if not eq_df.empty:
+    for _, event in eq_df.head(150).iterrows():
+        mag = event.get("magnitude")
+        if pd.isna(mag):
+            continue
+        radius = max(3, min(12, float(mag) * 1.5))
+        folium.CircleMarker(
+            location=[event["latitude"], event["longitude"]],
+            radius=radius,
+            color="#e58a62",
+            fill=True,
+            fill_color="#e58a62",
+            fill_opacity=0.65,
+            tooltip=f"M{mag:.1f} · {event['place']}",
+            popup=(
+                f"<b>Earthquake</b><br>"
+                f"Magnitude: {mag:.1f}<br>"
+                f"Location: {event['place']}<br>"
+                f"Depth: {event['depth_km']} km"
+            )
+        ).add_to(map_obj)
+
+st_folium(
+    map_obj,
+    use_container_width=True,
+    height=510,
+    returned_objects=[]
+)
+
+# ---------------------------------------------------------
+# DATA AND MODEL TRANSPARENCY
+# ---------------------------------------------------------
+st.markdown('<div class="section-title">06 / Data transparency & limitations</div>', unsafe_allow_html=True)
+
+t1, t2 = st.columns(2)
+with t1:
+    st.markdown("""
+    <div class="panel">
+      <div class="panel-label">Live data providers</div>
+      <p><b>Open-Meteo</b><br>
+      Current weather and forecast variables for the selected coordinates.</p>
+      <p><b>USGS Earthquake Hazards Program</b><br>
+      Recent global earthquake event feed.</p>
+      <div class="small-muted">Feed availability and update timing depend on the providers.</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with t2:
+    st.markdown("""
+    <div class="panel">
+      <div class="panel-label">Screening limitations</div>
+      <p>Flood screening does not include river gauges or local drainage models.</p>
+      <p>Landslide screening does not include slope, soil saturation or terrain models.</p>
+      <p>Fire-weather screening does not confirm active fires or satellite hotspots.</p>
+      <p>Cyclone confirmation requires official meteorological agency bulletins.</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+st.markdown("""
+<div style="border-top:1px solid #26374b;margin-top:25px;padding-top:14px;">
+  <div class="small-muted">
+    AI-Based Disaster Alert & Smart Response System · Academic prototype
+    <br>For situational awareness and demonstration only. Always follow official emergency instructions.
+  </div>
+</div>
+""", unsafe_allow_html=True)
