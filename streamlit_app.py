@@ -1,998 +1,195 @@
-
 import streamlit as st
-import requests
-import pandas as pd
+import requests, pandas as pd, numpy as np
 import plotly.graph_objects as go
-import folium
-import numpy as np
-from sklearn.ensemble import IsolationForest, RandomForestClassifier
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, classification_report
-from streamlit_folium import st_folium
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+import pydeck as pdk
+from datetime import datetime, timezone, timedelta
+from sklearn.ensemble import IsolationForest
 
-# ---------------------------------------------------------
-# PAGE CONFIG
-# ---------------------------------------------------------
-st.set_page_config(
-    page_title="Disaster Intelligence | Global Monitor",
-    page_icon="🌍",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+st.set_page_config(page_title='SENTINEL | Global Risk Intelligence', page_icon='◈', layout='wide', initial_sidebar_state='collapsed')
 
-# ---------------------------------------------------------
-# THEME
-# ---------------------------------------------------------
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+# ---------- visual system ----------
+st.markdown('''<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
+:root{--bg:#070d18;--panel:#0d1727;--panel2:#111f32;--line:#20334b;--muted:#8295ad;--white:#edf5ff;--cyan:#55d9e8;--orange:#ffad5a;--red:#ff647c;--green:#65d6a4}
+html,body,[class*="css"]{font-family:Manrope,sans-serif} .stApp{background:radial-gradient(ellipse at 55% -15%,#17304b 0%,transparent 48%),var(--bg);color:var(--white)}
+.block-container{max-width:1800px;padding:1.25rem 2.2rem 3rem}.stApp header{background:transparent}.stButton>button{border:1px solid #2a4663;background:#122238;color:#eaf5ff;border-radius:9px;font-weight:700}.stButton>button:hover{border-color:var(--cyan);color:var(--cyan)}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#122238,#0d1828);border:1px solid var(--line);padding:14px 16px;border-radius:12px}.stTextInput input{background:#0c1929;color:#fff;border:1px solid #29415b;border-radius:9px}
+section[data-testid="stSidebar"]{background:#091321;border-right:1px solid var(--line)}
+hr{border-color:#1c3047}.eyebrow{font:500 10px 'DM Mono';letter-spacing:2px;color:var(--cyan);text-transform:uppercase}.brand{font-size:27px;font-weight:800;letter-spacing:3px;color:#f2f8ff}.brand span{color:var(--cyan)}.muted{color:var(--muted)}
+.panel{background:linear-gradient(145deg,#101e30,#0b1625);border:1px solid var(--line);border-radius:14px;padding:17px 18px}.panelhead{font:500 10px 'DM Mono';letter-spacing:1.5px;color:#90a7c0;text-transform:uppercase;margin-bottom:12px}.big{font-size:27px;font-weight:800;letter-spacing:-1px}.small{font-size:12px;color:var(--muted)}.pill{display:inline-block;border:1px solid #29415b;border-radius:30px;padding:4px 9px;font:10px 'DM Mono';color:#a9bdd1}.stTabs [data-baseweb="tab-list"]{gap:8px;background:#0b1726;padding:6px;border:1px solid var(--line);border-radius:11px}.stTabs [data-baseweb="tab"]{height:38px;border-radius:8px;color:#91a5bb}.stTabs [aria-selected="true"]{background:#17324a;color:#5fe0ed!important}
+</style>''', unsafe_allow_html=True)
 
-html, body, [class*="css"] {
-    font-family: 'DM Sans', sans-serif;
-}
-.stApp {
-    background:
-      radial-gradient(circle at 80% 0%, rgba(23, 91, 122, .18), transparent 28%),
-      #08111f;
-    color: #e8f0fa;
-}
-.block-container {
-    padding-top: 1.5rem;
-    padding-bottom: 3rem;
-    max-width: 1600px;
-}
-h1, h2, h3 {
-    font-family: 'Space Grotesk', sans-serif !important;
-}
-.hero {
-    padding: 25px 28px;
-    border: 1px solid #24364b;
-    border-radius: 18px;
-    background: linear-gradient(120deg, #13263a, #101b2c 60%, #142c3a);
-    margin-bottom: 20px;
-}
-.hero-kicker {
-    color: #56d6c2;
-    letter-spacing: 2px;
-    font-size: 11px;
-    font-weight: 800;
-}
-.hero-title {
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 31px;
-    font-weight: 700;
-    color: #f4f8ff;
-    margin: 7px 0 4px 0;
-}
-.hero-sub {
-    color: #9db0c6;
-    font-size: 14px;
-}
-.panel {
-    background: #101c2d;
-    border: 1px solid #24364b;
-    border-radius: 15px;
-    padding: 17px 18px;
-    margin-bottom: 12px;
-}
-.panel-label {
-    color: #8da4bc;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 1.1px;
-    text-transform: uppercase;
-}
-.panel-value {
-    color: #f4f8ff;
-    font-size: 27px;
-    font-weight: 700;
-    margin-top: 7px;
-}
-.panel-note {
-    color: #91a7bd;
-    font-size: 12px;
-    margin-top: 3px;
-}
-.section-title {
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 19px;
-    font-weight: 700;
-    margin: 18px 0 10px 0;
-    color: #edf5ff;
-}
-.alert-card {
-    background: #111e30;
-    border: 1px solid #2a3c52;
-    border-left: 4px solid #4ba3d3;
-    border-radius: 12px;
-    padding: 14px 16px;
-    margin: 9px 0;
-}
-.alert-card.warning { border-left-color: #e9b44c; }
-.alert-card.critical { border-left-color: #e46b6b; }
-.alert-card.normal { border-left-color: #48b99b; }
-.alert-name { font-weight: 700; color: #f3f7fc; font-size: 15px; }
-.alert-desc { color: #a9bbce; font-size: 13px; margin-top: 5px; }
-.small-muted { color: #849bb2; font-size: 12px; }
-div[data-testid="stMetric"] {
-    background: #101c2d;
-    border: 1px solid #24364b;
-    padding: 15px;
-    border-radius: 14px;
-}
-div[data-testid="stMetricLabel"] { color: #9cb1c7; }
-div[data-testid="stMetricValue"] { color: #f4f8ff; }
-.stTextInput input {
-    background: #101c2d !important;
-    color: #f4f8ff !important;
-    border: 1px solid #30445c !important;
-}
-.stButton button {
-    border-radius: 9px;
-    border: 1px solid #2e7890;
-    background: #123b4c;
-    color: #eafaff;
-    font-weight: 700;
-}
-.stButton button:hover {
-    border-color: #55c7d2;
-    color: white;
-}
-footer { visibility: hidden; }
-</style>
-""", unsafe_allow_html=True)
+GEO='https://geocoding-api.open-meteo.com/v1/search'; WX='https://api.open-meteo.com/v1/forecast'; USGS='https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson'
+HEADERS={'User-Agent':'SENTINEL-Student-Project/1.0'}
 
-# ---------------------------------------------------------
-# API HELPERS
-# ---------------------------------------------------------
-GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
-FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-USGS_URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson"
-
-@st.cache_data(ttl=900, show_spinner=False)
-def search_places(query):
-    params = {
-        "name": query,
-        "count": 10,
-        "language": "en",
-        "format": "json"
-    }
-    response = requests.get(GEOCODE_URL, params=params, timeout=15)
-    response.raise_for_status()
-    return response.json().get("results", [])
-
+@st.cache_data(ttl=1800, show_spinner=False)
+def geocode(q):
+    r=requests.get(GEO,params={'name':q,'count':8,'language':'en','format':'json'},timeout=15,headers=HEADERS);r.raise_for_status();return r.json().get('results',[])
 @st.cache_data(ttl=600, show_spinner=False)
-def get_weather(latitude, longitude):
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "current": (
-            "temperature_2m,relative_humidity_2m,"
-            "apparent_temperature,is_day,precipitation,"
-            "rain,showers,snowfall,weather_code,"
-            "cloud_cover,pressure_msl,surface_pressure,"
-            "wind_speed_10m,wind_direction_10m,"
-            "wind_gusts_10m"
-        ),
-        "hourly": (
-            "temperature_2m,precipitation_probability,"
-            "precipitation,wind_speed_10m,"
-            "wind_gusts_10m,relative_humidity_2m"
-        ),
-        "daily": (
-            "weather_code,temperature_2m_max,temperature_2m_min,"
-            "precipitation_sum,wind_speed_10m_max"
-        ),
-        "forecast_days": 3,
-        "timezone": "auto"
-    }
-    response = requests.get(FORECAST_URL, params=params, timeout=20)
-    response.raise_for_status()
-    return response.json()
-
+def weather(lat,lon):
+    p={'latitude':lat,'longitude':lon,'current':'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,weather_code,pressure_msl,wind_speed_10m,wind_gusts_10m','hourly':'temperature_2m,precipitation_probability,precipitation,wind_speed_10m,relative_humidity_2m','forecast_days':2,'timezone':'auto'}
+    r=requests.get(WX,params=p,timeout=20,headers=HEADERS);r.raise_for_status();return r.json()
 @st.cache_data(ttl=300, show_spinner=False)
-def get_earthquakes():
-    response = requests.get(USGS_URL, timeout=20)
-    response.raise_for_status()
-    return response.json()
-
-# ---------------------------------------------------------
-# WEATHER TEXT
-# ---------------------------------------------------------
-def weather_description(code):
-    descriptions = {
-        0: "Clear sky",
-        1: "Mainly clear",
-        2: "Partly cloudy",
-        3: "Overcast",
-        45: "Fog",
-        48: "Depositing rime fog",
-        51: "Light drizzle",
-        53: "Moderate drizzle",
-        55: "Dense drizzle",
-        61: "Slight rain",
-        63: "Moderate rain",
-        65: "Heavy rain",
-        71: "Slight snow",
-        73: "Moderate snow",
-        75: "Heavy snow",
-        80: "Rain showers",
-        81: "Moderate rain showers",
-        82: "Violent rain showers",
-        95: "Thunderstorm",
-        96: "Thunderstorm with hail",
-        99: "Severe thunderstorm with hail"
-    }
-    return descriptions.get(code, "Weather conditions unavailable")
-
-def safe_float(value, default=0):
-    try:
-        if value is None:
-            return default
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-# ---------------------------------------------------------
-# EXPLAINABLE WEATHER SCREENING
-# ---------------------------------------------------------
-def assess_hazards(weather):
-    current = weather.get("current", {})
-    hourly = weather.get("hourly", {})
-
-    temp = safe_float(current.get("temperature_2m"))
-    humidity = safe_float(current.get("relative_humidity_2m"))
-    rain = safe_float(current.get("rain"))
-    precipitation = safe_float(current.get("precipitation"))
-    wind = safe_float(current.get("wind_speed_10m"))
-    gust = safe_float(current.get("wind_gusts_10m"))
-    pressure = safe_float(current.get("pressure_msl"))
-    code = int(safe_float(current.get("weather_code"), -1))
-
-    # Short-term rainfall accumulation from available hourly forecast.
-    hourly_rain = hourly.get("precipitation", [])[:6]
-    next_six_rain = sum(safe_float(x) for x in hourly_rain)
-
-    results = []
-
-    # FLOOD / HEAVY RAIN SCREENING
-    flood_reasons = []
-    if next_six_rain >= 40:
-        flood_reasons.append(
-            f"Forecast precipitation totals about {next_six_rain:.1f} mm over the next six hourly periods."
-        )
-    if precipitation >= 15 or rain >= 15:
-        flood_reasons.append(
-            f"Current precipitation is {max(precipitation, rain):.1f} mm for the reported interval."
-        )
-    if code in [65, 82, 95, 96, 99]:
-        flood_reasons.append("Current weather code indicates heavy rain showers or a thunderstorm.")
-
-    if flood_reasons:
-        results.append({
-            "hazard": "Heavy rainfall / possible flood conditions",
-            "level": "Advisory – Monitor Conditions",
-            "class": "warning",
-            "reasons": flood_reasons,
-            "action": "Monitor local official rainfall and flood bulletins. Avoid flooded roads and low-lying areas."
-        })
-    else:
-        results.append({
-            "hazard": "Heavy rainfall / possible flood conditions",
-            "level": "No strong weather signal detected",
-            "class": "normal",
-            "reasons": ["The available weather indicators did not cross this app's screening thresholds."],
-            "action": "Continue monitoring local conditions. This does not rule out a flood."
-        })
-
-    # HIGH WIND / CYCLONE-RELATED WEATHER SCREENING
-    wind_reasons = []
-    if wind >= 50:
-        wind_reasons.append(f"Sustained wind speed is {wind:.1f} km/h.")
-    if gust >= 70:
-        wind_reasons.append(f"Wind gusts are reported at {gust:.1f} km/h.")
-    if pressure and pressure <= 990:
-        wind_reasons.append(f"Mean sea-level pressure is relatively low at {pressure:.1f} hPa.")
-
-    if wind_reasons:
-        results.append({
-            "hazard": "High wind / severe storm conditions",
-            "level": "Warning – Check Official Updates",
-            "class": "warning",
-            "reasons": wind_reasons,
-            "action": "Secure loose outdoor objects and follow official meteorological advisories."
-        })
-    else:
-        results.append({
-            "hazard": "High wind / severe storm conditions",
-            "level": "No strong weather signal detected",
-            "class": "normal",
-            "reasons": ["Current wind indicators are below the app's screening thresholds."],
-            "action": "Check official weather bulletins for cyclone or storm warnings."
-        })
-
-    # FIRE WEATHER SCREENING — NOT ACTIVE FIRE DETECTION
-    fire_reasons = []
-    if temp >= 35:
-        fire_reasons.append(f"High air temperature: {temp:.1f} °C.")
-    if humidity <= 30:
-        fire_reasons.append(f"Low relative humidity: {humidity:.0f}%.")
-    if wind >= 25:
-        fire_reasons.append(f"Wind speed may support rapid fire spread: {wind:.1f} km/h.")
-
-    if len(fire_reasons) >= 2:
-        results.append({
-            "hazard": "Fire-weather conditions",
-            "level": "Advisory – Elevated Fire Weather",
-            "class": "warning",
-            "reasons": fire_reasons,
-            "action": "Avoid open burning and report smoke or fire to local emergency services."
-        })
-    else:
-        results.append({
-            "hazard": "Fire-weather conditions",
-            "level": "No strong weather signal detected",
-            "class": "normal",
-            "reasons": ["Temperature, humidity and wind do not jointly indicate elevated fire weather."],
-            "action": "This module does not detect active fires or satellite hotspots."
-        })
-
-    # LANDSLIDE-RELEVANT RAINFALL SCREENING
-    slide_reasons = []
-    if next_six_rain >= 50:
-        slide_reasons.append(
-            f"High short-term rainfall forecast: {next_six_rain:.1f} mm across the next six hourly periods."
-        )
-    if code in [65, 82, 95, 96, 99]:
-        slide_reasons.append("Heavy rain or thunderstorm conditions are currently reported.")
-
-    if slide_reasons:
-        results.append({
-            "hazard": "Rainfall-related landslide screening",
-            "level": "Advisory – Monitor Slopes",
-            "class": "warning",
-            "reasons": slide_reasons,
-            "action": "Follow local administration guidance. Keep away from unstable slopes and reported landslide zones."
-        })
-    else:
-        results.append({
-            "hazard": "Rainfall-related landslide screening",
-            "level": "No strong weather signal detected",
-            "class": "normal",
-            "reasons": ["Rainfall indicators alone do not currently cross the screening thresholds."],
-            "action": "Local terrain, soil and slope data are not included in this assessment."
-        })
-
-    return results
-
-
-# ---------------------------------------------------------
-# MACHINE-LEARNING INTELLIGENCE
-# ---------------------------------------------------------
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
-AI_FEATURES = [
-    "temperature_2m", "relative_humidity_2m", "precipitation",
-    "wind_speed_10m", "wind_gusts_10m", "pressure_msl", "cloud_cover"
-]
-AI_FEATURE_LABELS = {
-    "temperature_2m": "Temperature",
-    "relative_humidity_2m": "Humidity",
-    "precipitation": "Precipitation",
-    "wind_speed_10m": "Wind speed",
-    "wind_gusts_10m": "Wind gusts",
-    "pressure_msl": "Sea-level pressure",
-    "cloud_cover": "Cloud cover"
-}
-
+def quakes():
+    r=requests.get(USGS,timeout=20,headers=HEADERS);r.raise_for_status();return r.json()
 @st.cache_data(ttl=21600, show_spinner=False)
-def get_historical_weather(latitude, longitude, start_date, end_date):
-    """Fetch hourly historical weather to establish a location-specific baseline."""
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "start_date": start_date,
-        "end_date": end_date,
-        "hourly": ",".join(AI_FEATURES),
-        "timezone": "UTC"
-    }
-    response = requests.get(ARCHIVE_URL, params=params, timeout=30)
-    response.raise_for_status()
-    return response.json()
+def history(lat,lon):
+    end=datetime.now(timezone.utc).date()-timedelta(days=2);start=end-timedelta(days=29)
+    p={'latitude':lat,'longitude':lon,'start_date':str(start),'end_date':str(end),'hourly':'temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,wind_gusts_10m,pressure_msl','timezone':'UTC'}
+    r=requests.get('https://archive-api.open-meteo.com/v1/archive',params=p,timeout=30,headers=HEADERS);r.raise_for_status();return pd.DataFrame(r.json().get('hourly',{}))
 
-def weather_feature_frame(payload):
-    hourly = payload.get("hourly", {})
-    frame = pd.DataFrame({name: hourly.get(name, []) for name in AI_FEATURES})
-    if frame.empty:
-        return frame
-    for col in AI_FEATURES:
-        frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    return frame.dropna(subset=AI_FEATURES)
+def risk_eval(c):
+    t=float(c.get('temperature_2m') or 0);h=float(c.get('relative_humidity_2m') or 0);rain=float(c.get('precipitation') or 0);wind=float(c.get('wind_speed_10m') or 0);gust=float(c.get('wind_gusts_10m') or 0);pressure=float(c.get('pressure_msl') or 1013)
+    items=[]
+    def add(name,level,why,action): items.append({'Hazard':name,'Level':level,'Signal':why,'Recommended response':action})
+    if rain>=20:add('Heavy rainfall / flood screening','HIGH' if rain>=50 else 'MODERATE',f'Current precipitation: {rain:.1f} mm.','Avoid flood-prone roads; follow local authority updates.')
+    elif rain>=5:add('Heavy rainfall / flood screening','MODERATE',f'Current precipitation: {rain:.1f} mm.','Monitor rainfall and local drainage conditions.')
+    else:add('Heavy rainfall / flood screening','LOW','No strong current precipitation signal.','Continue routine monitoring.')
+    if wind>=60 or gust>=85:add('Severe wind screening','HIGH',f'Wind {wind:.0f} km/h; gusts {gust:.0f} km/h.','Stay away from exposed structures and follow official advisories.')
+    elif wind>=35 or gust>=50:add('Severe wind screening','MODERATE',f'Wind {wind:.0f} km/h; gusts {gust:.0f} km/h.','Monitor changing wind conditions.')
+    else:add('Severe wind screening','LOW','No strong current wind signal.','Routine monitoring.')
+    if t>=38 and h<=30 and wind>=25:add('Fire-weather screening','HIGH',f'{t:.1f}°C, humidity {h:.0f}%, wind {wind:.0f} km/h.','Avoid ignition sources; report smoke to local emergency services.')
+    elif t>=34 and h<=40:add('Fire-weather screening','MODERATE',f'{t:.1f}°C with {h:.0f}% relative humidity.','Monitor local fire-weather advisories.')
+    else:add('Fire-weather screening','LOW','No strong hot-and-dry signal in current observations.','Routine monitoring.')
+    return items
 
-def current_feature_row(payload):
-    current = payload.get("current", {})
-    mapping = {
-        "temperature_2m": current.get("temperature_2m"),
-        "relative_humidity_2m": current.get("relative_humidity_2m"),
-        "precipitation": current.get("precipitation"),
-        "wind_speed_10m": current.get("wind_speed_10m"),
-        "wind_gusts_10m": current.get("wind_gusts_10m"),
-        "pressure_msl": current.get("pressure_msl"),
-        "cloud_cover": current.get("cloud_cover")
-    }
-    return pd.DataFrame([{k: safe_float(v, np.nan) for k, v in mapping.items()}])[AI_FEATURES]
-
-def fit_anomaly_model(history):
-    if len(history) < 100:
-        raise ValueError("At least 100 complete hourly historical observations are required.")
-    model = IsolationForest(
-        n_estimators=250, contamination=0.05, random_state=42
-    )
-    model.fit(history[AI_FEATURES])
-    return model
-
-def explain_anomaly(history, current_row):
-    """Readable deviation explanation; not SHAP and not causal attribution."""
-    baseline = history[AI_FEATURES]
-    means = baseline.mean()
-    stds = baseline.std().replace(0, np.nan)
-    z = ((current_row.iloc[0] - means) / stds).replace([np.inf, -np.inf], np.nan).fillna(0)
-    ranked = z.abs().sort_values(ascending=False)
-    explanations = []
-    for feature in ranked.head(4).index:
-        value = current_row.iloc[0][feature]
-        zscore = z[feature]
-        unit = "%" if feature in ("relative_humidity_2m", "cloud_cover") else (
-            " mm" if feature == "precipitation" else (
-                " hPa" if feature == "pressure_msl" else (
-                    " km/h" if feature in ("wind_speed_10m", "wind_gusts_10m") else " °C"
-                )
-            )
-        )
-        explanations.append(
-            f"{AI_FEATURE_LABELS[feature]} is {value:.1f}{unit}; "
-            f"about {abs(zscore):.1f} standard deviations "
-            f"{'above' if zscore >= 0 else 'below'} its recent baseline."
-        )
-    return explanations, z
-
-def train_random_forest(uploaded_file):
-    """Train only on user-supplied, genuinely labelled examples."""
-    data = pd.read_csv(uploaded_file)
-    required = set(AI_FEATURES + ["hazard_label"])
-    missing = sorted(required - set(data.columns))
-    if missing:
-        raise ValueError("CSV is missing required columns: " + ", ".join(missing))
-    clean = data[AI_FEATURES + ["hazard_label"]].dropna()
-    if len(clean) < 30:
-        raise ValueError("Provide at least 30 labelled rows; more data is strongly recommended.")
-    if clean["hazard_label"].nunique() < 2:
-        raise ValueError("hazard_label must contain at least two distinct classes.")
-    counts = clean["hazard_label"].value_counts()
-    stratify = clean["hazard_label"] if counts.min() >= 2 else None
-    X_train, X_test, y_train, y_test = train_test_split(
-        clean[AI_FEATURES], clean["hazard_label"],
-        test_size=0.2, random_state=42, stratify=stratify
-    )
-    model = RandomForestClassifier(
-        n_estimators=300, max_depth=12, min_samples_leaf=2,
-        class_weight="balanced", random_state=42, n_jobs=-1
-    )
-    model.fit(X_train, y_train)
-    prediction = model.predict(X_test)
-    return model, accuracy_score(y_test, prediction), clean, classification_report(
-        y_test, prediction, zero_division=0, output_dict=False
-    )
-
-# ---------------------------------------------------------
-# EARTHQUAKE DATA
-# ---------------------------------------------------------
-def earthquake_dataframe(geojson):
-    rows = []
-    for feature in geojson.get("features", []):
-        props = feature.get("properties", {}) or {}
-        geometry = feature.get("geometry", {}) or {}
-        coords = geometry.get("coordinates", [None, None, None])
-        if len(coords) < 2:
-            continue
-        rows.append({
-            "place": props.get("place") or "Location unavailable",
-            "magnitude": props.get("mag"),
-            "time": props.get("time"),
-            "latitude": coords[1],
-            "longitude": coords[0],
-            "depth_km": coords[2] if len(coords) > 2 else None,
-            "url": props.get("url")
-        })
-    df = pd.DataFrame(rows)
-    if not df.empty:
-        df["time"] = pd.to_datetime(df["time"], unit="ms", utc=True)
-        df["magnitude"] = pd.to_numeric(df["magnitude"], errors="coerce")
-        df["depth_km"] = pd.to_numeric(df["depth_km"], errors="coerce")
-    return df
-
-# ---------------------------------------------------------
-# HEADER
-# ---------------------------------------------------------
-st.markdown("""
-<div class="hero">
-  <div class="hero-kicker">GLOBAL DISASTER INTELLIGENCE PLATFORM</div>
-  <div class="hero-title">🌍 Disaster Alert & Smart Response</div>
-  <div class="hero-sub">
-    Live environmental monitoring · Multi-hazard screening · Earthquake intelligence · Explainable alerts
-  </div>
-</div>
-""", unsafe_allow_html=True)
-
-# ---------------------------------------------------------
-# SIDEBAR
-# ---------------------------------------------------------
+# ---------- app state and location ----------
+if 'place' not in st.session_state: st.session_state.place={'name':'Pune','admin1':'Maharashtra','country':'India','latitude':18.5204,'longitude':73.8567,'timezone':'Asia/Kolkata'}
+place=st.session_state.place
 with st.sidebar:
-    st.markdown("## 🌐 Control Centre")
-    st.caption("Global location monitoring")
+    st.markdown('<div class="brand">S<span>◈</span></div><div class="eyebrow">GLOBAL RISK INTELLIGENCE</div>',unsafe_allow_html=True)
+    st.markdown('---')
+    st.markdown('**WORKSPACE**')
+    page=st.radio('Navigate',['Global Overview','Hazard Intelligence','Earthquake Watch','Location Explorer','Data & Sources'],label_visibility='collapsed')
+    st.markdown('---')
+    st.markdown('<span class="pill">● LIVE DATA MODE</span>',unsafe_allow_html=True)
+    st.caption('Open data feeds · refresh on demand')
+    if st.button('↻ Refresh live feeds',use_container_width=True): st.cache_data.clear();st.rerun()
 
-    city_query = st.text_input(
-        "Search city or town",
-        value="Pune",
-        placeholder="Enter any city, town or place..."
-    )
+# Header
+st.markdown(f'''<div style="display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:20px"><div><div class="eyebrow">SITUATIONAL AWARENESS PLATFORM / 01</div><div class="brand">SENTINEL<span> ◈</span></div><div class="small">AI-assisted multi-hazard monitoring · Global coverage</div></div><div style="text-align:right"><span class="pill">● SYSTEM ONLINE</span><div class="small" style="margin-top:7px">{datetime.now().strftime('%d %b %Y · %H:%M:%S')} LOCAL</div></div></div>''',unsafe_allow_html=True)
 
-    search_clicked = st.button("🔎 Search location", use_container_width=True)
-
-    if "selected_place" not in st.session_state:
-        st.session_state.selected_place = {
-            "name": "Pune",
-            "country": "India",
-            "latitude": 18.5204,
-            "longitude": 73.8567,
-            "timezone": "Asia/Kolkata"
-        }
-
-    if search_clicked:
-        if city_query.strip():
-            try:
-                places = search_places(city_query.strip())
-                if places:
-                    st.session_state.search_results = places
-                else:
-                    st.session_state.search_results = []
-                    st.warning("No matching location found. Try another spelling.")
-            except requests.RequestException:
-                st.error("Location search is temporarily unavailable.")
-
-    places = st.session_state.get("search_results", [])
-    if places:
-        labels = [
-            f"{p.get('name', 'Unknown')}, {p.get('admin1', '')}, {p.get('country', '')}"
-            for p in places
-        ]
-        selected_label = st.selectbox("Choose matching location", labels)
-        selected_index = labels.index(selected_label)
-        p = places[selected_index]
-        if st.button("Use this location", use_container_width=True):
-            st.session_state.selected_place = {
-                "name": p.get("name", "Unknown"),
-                "country": p.get("country", ""),
-                "latitude": p["latitude"],
-                "longitude": p["longitude"],
-                "timezone": p.get("timezone", "UTC")
-            }
-            st.session_state.search_results = []
-            st.rerun()
-
-    st.divider()
-    st.markdown("### Selected location")
-    place = st.session_state.selected_place
-    st.markdown(f"**{place['name']}**")
-    st.caption(place.get("country", ""))
-    st.caption(
-        f"Lat {place['latitude']:.3f} · Lon {place['longitude']:.3f}"
-    )
-    st.divider()
-    st.caption("Data providers")
-    st.markdown("- Open-Meteo")
-    st.markdown("- USGS Earthquake Hazards")
-    st.caption("Public data · No paid map key required")
-
-# ---------------------------------------------------------
-# FETCH SELECTED LOCATION DATA
-# ---------------------------------------------------------
-place = st.session_state.selected_place
-
-try:
-    with st.spinner("Retrieving live environmental data..."):
-        weather = get_weather(place["latitude"], place["longitude"])
-    weather_error = None
-except requests.RequestException as e:
-    weather = None
-    weather_error = str(e)
-
-try:
-    with st.spinner("Loading global earthquake feed..."):
-        earthquake_json = get_earthquakes()
-    earthquake_error = None
-    eq_df = earthquake_dataframe(earthquake_json)
-except (requests.RequestException, ValueError, KeyError) as e:
-    earthquake_error = str(e)
-    eq_df = pd.DataFrame()
-
-# ---------------------------------------------------------
-# LIVE WEATHER DASHBOARD
-# ---------------------------------------------------------
-st.markdown('<div class="section-title">01 / Live environmental overview</div>', unsafe_allow_html=True)
-
-if weather is None:
-    st.error("Live weather data could not be retrieved. Check your internet connection and retry.")
-    st.caption(weather_error)
-else:
-    current = weather.get("current", {})
-    units = weather.get("current_units", {})
-    weather_code = int(safe_float(current.get("weather_code"), -1))
-    current_time = current.get("time", "Unavailable")
-
-    st.markdown(
-        f"**{place['name']}, {place['country']}**  ·  "
-        f"{weather_description(weather_code)}  ·  "
-        f"Updated: `{current_time}`"
-    )
-
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric(
-        "Temperature",
-        f"{safe_float(current.get('temperature_2m')):.1f} °C",
-        f"Feels {safe_float(current.get('apparent_temperature')):.1f} °C"
-    )
-    c2.metric(
-        "Humidity",
-        f"{safe_float(current.get('relative_humidity_2m')):.0f}%"
-    )
-    c3.metric(
-        "Wind speed",
-        f"{safe_float(current.get('wind_speed_10m')):.1f} km/h"
-    )
-    c4.metric(
-        "Wind gusts",
-        f"{safe_float(current.get('wind_gusts_10m')):.1f} km/h"
-    )
-    c5.metric(
-        "Pressure",
-        f"{safe_float(current.get('pressure_msl')):.0f} hPa"
-    )
-
-    # -----------------------------------------------------
-    # FORECAST CHART
-    # -----------------------------------------------------
-    st.markdown('<div class="section-title">02 / Short-term forecast</div>', unsafe_allow_html=True)
-
-    hourly = weather.get("hourly", {})
-    forecast_df = pd.DataFrame({
-        "time": pd.to_datetime(hourly.get("time", [])),
-        "Temperature (°C)": hourly.get("temperature_2m", []),
-        "Rain probability (%)": hourly.get("precipitation_probability", []),
-        "Rain (mm)": hourly.get("precipitation", []),
-        "Wind (km/h)": hourly.get("wind_speed_10m", [])
-    }).head(24)
-
-    if not forecast_df.empty:
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(
-            x=forecast_df["time"],
-            y=forecast_df["Temperature (°C)"],
-            name="Temperature",
-            mode="lines",
-            line=dict(width=3, color="#54c7d9"),
-            yaxis="y"
-        ))
-        fig.add_trace(go.Bar(
-            x=forecast_df["time"],
-            y=forecast_df["Rain (mm)"],
-            name="Rainfall",
-            marker_color="rgba(73, 142, 214, .55)",
-            yaxis="y2"
-        ))
-        fig.update_layout(
-            height=330,
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            font=dict(color="#b8c9dc"),
-            margin=dict(l=10, r=10, t=20, b=10),
-            legend=dict(orientation="h", y=1.12),
-            xaxis=dict(showgrid=False, title="Local forecast time"),
-            yaxis=dict(title="Temperature °C", gridcolor="#26374b"),
-            yaxis2=dict(
-                title="Rainfall mm",
-                overlaying="y",
-                side="right",
-                showgrid=False
-            )
-        )
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.info("Hourly forecast is currently unavailable.")
-
-    # -----------------------------------------------------
-    # HAZARD SCREENING
-    # -----------------------------------------------------
-    st.markdown('<div class="section-title">03 / Multi-hazard intelligence</div>', unsafe_allow_html=True)
-    st.caption(
-        "Rule-based screening of available weather indicators. "
-        "These results are not official warnings or confirmed incidents."
-    )
-
-    hazard_results = assess_hazards(weather)
-
-    for item in hazard_results:
-        css_class = item["class"]
-        reasons = "".join([f"<li>{r}</li>" for r in item["reasons"]])
-        st.markdown(f"""
-        <div class="alert-card {css_class}">
-          <div class="alert-name">{item['hazard']}</div>
-          <div style="margin-top:5px;color:#d5e3f1;font-weight:700;">
-            {item['level']}
-          </div>
-          <div class="alert-desc">
-            <b>Evidence considered</b>
-            <ul>{reasons}</ul>
-            <b>Suggested response:</b> {item['action']}
-          </div>
-          <div class="small-muted" style="margin-top:8px;">
-            Status: AI weather screening · Not independently verified
-          </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------
-# AI INTELLIGENCE CENTRE
-# ---------------------------------------------------------
-st.markdown('<div class="section-title">04 / AI intelligence centre</div>', unsafe_allow_html=True)
-st.caption(
-    "Unsupervised anomaly detection learns a baseline from recent historical weather. "
-    "Random Forest is trained only when you provide a labelled dataset."
-)
-
-ai_tab1, ai_tab2 = st.tabs(["Environmental anomaly detection", "Train hazard classifier"])
-
-with ai_tab1:
-    if weather is None:
-        st.info("Live weather is unavailable, so anomaly detection cannot run.")
-    else:
-        now_utc = datetime.now(timezone.utc).date()
-        end_date = now_utc - pd.Timedelta(days=2)
-        start_date = end_date - pd.Timedelta(days=29)
+# Search row
+s1,s2,s3=st.columns([4,1.25,1.25])
+with s1: query=st.text_input('LOCATION SEARCH',placeholder='Search any city, town or region…',label_visibility='collapsed')
+with s2:
+    if st.button('⌕  Search location',use_container_width=True) and query.strip():
         try:
-            with st.spinner("Building a 30-day local weather baseline..."):
-                historical_json = get_historical_weather(
-                    place["latitude"], place["longitude"],
-                    start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
-                )
-            history_df = weather_feature_frame(historical_json)
-            current_row = current_feature_row(weather)
-            if len(history_df) < 100 or current_row.isna().any(axis=None):
-                st.warning("Insufficient complete historical/current observations for anomaly detection.")
+            found=geocode(query.strip())
+            if found:
+                st.session_state.place=found[0];st.success(f"Location selected: {found[0]['name']}");st.rerun()
+            else: st.warning('No matching location found. Try a nearby larger town or alternate spelling.')
+        except Exception as e: st.error(f'Location search unavailable: {e}')
+with s3:
+    if st.button('⌖  Use Pune',use_container_width=True): st.session_state.place={'name':'Pune','admin1':'Maharashtra','country':'India','latitude':18.5204,'longitude':73.8567,'timezone':'Asia/Kolkata'};st.rerun()
+
+try:
+    data=weather(place['latitude'],place['longitude']);cur=data['current'];hourly=pd.DataFrame(data['hourly']);wx_ok=True
+except Exception as e:
+    data={};cur={};hourly=pd.DataFrame();wx_ok=False;st.error(f'Weather feed unavailable: {e}')
+locname=', '.join(x for x in [place.get('name'),place.get('admin1'),place.get('country')] if x)
+if wx_ok:
+    risks=risk_eval(cur); high=sum(x['Level']=='HIGH' for x in risks); moderate=sum(x['Level']=='MODERATE' for x in risks)
+else: risks=[];high=moderate=0
+
+# ---------- pages ----------
+if page=='Global Overview':
+    st.markdown(f'<div class="eyebrow">GLOBAL OVERVIEW / SELECTED AREA</div><h2 style="margin:4px 0 2px">{locname}</h2><div class="small">{place["latitude"]:.3f}°, {place["longitude"]:.3f}° · {place.get("timezone","Local time")}</div>',unsafe_allow_html=True)
+    if wx_ok:
+        m=st.columns(5)
+        vals=[('TEMPERATURE',f"{cur.get('temperature_2m','—')} °C"),('FEELS LIKE',f"{cur.get('apparent_temperature','—')} °C"),('HUMIDITY',f"{cur.get('relative_humidity_2m','—')} %"),('WIND',f"{cur.get('wind_speed_10m','—')} km/h"),('PRESSURE',f"{cur.get('pressure_msl','—')} hPa")]
+        for col,(label,val) in zip(m,vals): col.metric(label,val)
+    st.markdown('<div class="eyebrow">GLOBAL SITUATION MAP / OPENSTREETMAP TILES</div>',unsafe_allow_html=True)
+    try:
+        qj=quakes();features=qj.get('features',[])[:500]
+        qdf=pd.DataFrame([{'lon':f['geometry']['coordinates'][0],'lat':f['geometry']['coordinates'][1],'mag':f['properties'].get('mag') or 0,'place':f['properties'].get('place') or 'Unknown'} for f in features])
+    except Exception: qdf=pd.DataFrame(columns=['lon','lat','mag','place'])
+    layers=[pdk.Layer('ScatterplotLayer',data=pd.DataFrame([{'lon':place['longitude'],'lat':place['latitude']}]),get_position='[lon,lat]',get_radius=11000,get_fill_color=[70,220,235,230],pickable=True),pdk.Layer('ScatterplotLayer',data=qdf,get_position='[lon,lat]',get_radius='mag * 3500 + 1500',get_fill_color=[255,105,120,180],pickable=True)]
+    view=pdk.ViewState(latitude=place['latitude'],longitude=place['longitude'],zoom=3.5,pitch=0)
+    st.pydeck_chart(pdk.Deck(layers=layers,initial_view_state=view,map_style='https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',tooltip={'text':'{place}\nMagnitude: {mag}'}),use_container_width=True,height=470)
+    left,right=st.columns([1.35,1])
+    with left:
+        st.markdown('<div class="panel"><div class="panelhead">01 / Hazard signal summary</div>',unsafe_allow_html=True)
+        if wx_ok:
+            for r in risks:
+                color={'HIGH':'#ff647c','MODERATE':'#ffad5a','LOW':'#65d6a4'}[r['Level']]
+                st.markdown(f'<div style="display:flex;justify-content:space-between;border-bottom:1px solid #20334b;padding:9px 0"><span>{r["Hazard"]}</span><b style="color:{color}">{r["Level"]}</b></div>',unsafe_allow_html=True)
+        else: st.info('Weather observations are not currently available.')
+        st.markdown('</div>',unsafe_allow_html=True)
+    with right:
+        st.markdown('<div class="panel"><div class="panelhead">02 / Live event stream · USGS</div>',unsafe_allow_html=True)
+        try:
+            top=qdf.sort_values('mag',ascending=False).head(6)
+            if top.empty: st.caption('No earthquake records in the current feed.')
+            for _,q in top.iterrows(): st.markdown(f"**M {q['mag']:.1f}** · {q['place']}<div class='small'>USGS earthquake feed</div>",unsafe_allow_html=True)
+        except: st.caption('Event feed unavailable.')
+        st.markdown('</div>',unsafe_allow_html=True)
+    if wx_ok and not hourly.empty:
+        st.markdown('### 24-hour outlook')
+        fig=go.Figure();fig.add_trace(go.Scatter(x=hourly['time'][:24],y=hourly['temperature_2m'][:24],name='Temperature °C',line=dict(color='#55d9e8',width=3),fill='tozeroy',fillcolor='rgba(85,217,232,.08)'));fig.add_trace(go.Scatter(x=hourly['time'][:24],y=hourly['precipitation_probability'][:24],name='Rain probability %',line=dict(color='#ffad5a',width=2),yaxis='y2'));fig.update_layout(paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',font_color='#b9cadd',height=300,margin=dict(l=10,r=10,t=20,b=10),legend=dict(orientation='h',y=1.15),yaxis=dict(title='°C',gridcolor='#20334b'),yaxis2=dict(title='%',overlaying='y',side='right',range=[0,100],showgrid=False));st.plotly_chart(fig,use_container_width=True)
+
+elif page=='Hazard Intelligence':
+    st.markdown('<div class="eyebrow">HAZARD INTELLIGENCE / EXPLAINABLE SCREENING</div><h2>Environmental risk assessment</h2>',unsafe_allow_html=True)
+    if not wx_ok: st.warning('Live weather is unavailable; hazard assessment cannot be refreshed.')
+    else:
+        for r in risks:
+            color={'HIGH':'#ff647c','MODERATE':'#ffad5a','LOW':'#65d6a4'}[r['Level']]
+            st.markdown(f'''<div class="panel" style="margin:12px 0"><div style="display:flex;justify-content:space-between"><b style="font-size:17px">{r['Hazard']}</b><b style="color:{color}">{r['Level']}</b></div><p style="margin:10px 0 5px;color:#c3d3e4">{r['Signal']}</p><div class="small">Suggested precaution: {r['Recommended response']}</div></div>''',unsafe_allow_html=True)
+        st.info('These are transparent rule-based screening signals from current weather observations, not official warnings or validated disaster predictions.')
+    st.markdown('### AI anomaly detection')
+    if st.button('Run location baseline analysis'):
+        try:
+            hist=history(place['latitude'],place['longitude']);features=['temperature_2m','relative_humidity_2m','precipitation','wind_speed_10m','wind_gusts_10m','pressure_msl'];hist=hist[features].dropna()
+            if len(hist)<100: st.warning('Not enough historical observations for a reliable anomaly baseline.')
             else:
-                anomaly_model = fit_anomaly_model(history_df)
-                anomaly_flag = int(anomaly_model.predict(current_row[AI_FEATURES])[0] == -1)
-                anomaly_score = float(anomaly_model.decision_function(current_row[AI_FEATURES])[0])
-                explanations, z_scores = explain_anomaly(history_df, current_row)
-                a1, a2, a3 = st.columns(3)
-                a1.metric("Historical observations", f"{len(history_df):,}")
-                a2.metric("Model result", "Unusual pattern" if anomaly_flag else "Within baseline")
-                a3.metric("Anomaly decision score", f"{anomaly_score:.3f}")
-                if anomaly_flag:
-                    st.warning("The model identified the current weather combination as unusual compared with the selected location's historical baseline.")
-                else:
-                    st.success("The current weather combination is not flagged as unusual against the selected location's historical baseline.")
-                st.markdown("**Largest feature deviations from the historical baseline**")
-                for explanation in explanations:
-                    st.write("• " + explanation)
-                st.caption(
-                    "Model: Isolation Forest · 30-day hourly Open-Meteo archive baseline. "
-                    "An anomaly is not proof of a disaster and a normal result does not rule one out. "
-                    "Feature deviations are descriptive explanations, not causal SHAP values."
-                )
-                importance_df = pd.DataFrame({
-                    "Environmental feature": [AI_FEATURE_LABELS[x] for x in z_scores.index],
-                    "Absolute deviation (standard deviations)": z_scores.abs().values
-                }).sort_values("Absolute deviation (standard deviations)", ascending=False)
-                fig_ai = go.Figure(go.Bar(
-                    x=importance_df["Absolute deviation (standard deviations)"],
-                    y=importance_df["Environmental feature"],
-                    orientation="h",
-                    marker_color="#54c7d9"
-                ))
-                fig_ai.update_layout(
-                    height=300, paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#b8c9dc"),
-                    margin=dict(l=10, r=10, t=15, b=10),
-                    xaxis_title="Absolute deviation (standard deviations)",
-                    yaxis=dict(autorange="reversed", showgrid=False),
-                    xaxis=dict(gridcolor="#26374b")
-                )
-                st.plotly_chart(fig_ai, use_container_width=True)
-        except (requests.RequestException, ValueError, KeyError) as exc:
-            st.warning("Historical baseline could not be prepared: " + str(exc))
-
-with ai_tab2:
-    st.write(
-        "Upload a CSV containing real historical weather observations and a verified "
-        "`hazard_label` for each row. The model will not invent training labels."
-    )
-    st.code(
-        "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,"
-        "wind_gusts_10m,pressure_msl,cloud_cover,hazard_label",
-        language="text"
-    )
-    training_file = st.file_uploader(
-        "Upload labelled training CSV", type=["csv"], key="rf_training_csv"
-    )
-    if training_file is not None:
+                model=IsolationForest(n_estimators=200,contamination=.05,random_state=42);model.fit(hist);row=pd.DataFrame([{k:cur.get(k,np.nan) for k in features}]).fillna(hist.median());pred=model.predict(row)[0];score=model.decision_function(row)[0]
+                st.metric('Historical observations',len(hist));st.metric('Anomaly screening', 'UNUSUAL PATTERN' if pred==-1 else 'WITHIN BASELINE');st.caption(f'Isolation Forest decision score: {score:.4f}. This indicates statistical unusualness, not disaster probability.')
+                deviations=((row.iloc[0]-hist.mean())/hist.std().replace(0,np.nan)).abs().sort_values(ascending=False);st.markdown('**Largest deviations from 30-day baseline**');st.dataframe(deviations.rename('Absolute z-score').head(6),use_container_width=True)
+        except Exception as e: st.error(f'Baseline analysis failed: {e}')
+    st.markdown('### Train a supervised model with labelled observations')
+    st.caption('Upload a genuine, verified dataset. SENTINEL does not fabricate labels or claim a trained classifier without evidence.')
+    up=st.file_uploader('CSV with weather features and hazard_label',type=['csv'])
+    if up:
         try:
-            rf_model, rf_accuracy, training_data, rf_report = train_random_forest(training_file)
-            st.session_state["sentinel_rf_model"] = rf_model
-            st.session_state["sentinel_rf_accuracy"] = rf_accuracy
-            st.session_state["sentinel_rf_columns"] = AI_FEATURES
-            r1, r2, r3 = st.columns(3)
-            r1.metric("Labelled records", f"{len(training_data):,}")
-            r2.metric("Hazard classes", training_data["hazard_label"].nunique())
-            r3.metric("Holdout accuracy", f"{rf_accuracy:.1%}")
-            st.markdown("**Holdout classification report**")
-            st.code(rf_report, language="text")
-            if weather is not None:
-                live_row = current_feature_row(weather)
-                if not live_row.isna().any(axis=None):
-                    predicted = rf_model.predict(live_row[AI_FEATURES])[0]
-                    st.info(f"Current weather feature classification: **{predicted}**")
-            importance = pd.DataFrame({
-                "Feature": [AI_FEATURE_LABELS[x] for x in AI_FEATURES],
-                "Importance": rf_model.feature_importances_
-            }).sort_values("Importance", ascending=False)
-            fig_rf = go.Figure(go.Bar(
-                x=importance["Importance"], y=importance["Feature"],
-                orientation="h", marker_color="#54c7d9"
-            ))
-            fig_rf.update_layout(
-                height=300, paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#b8c9dc"),
-                margin=dict(l=10, r=10, t=15, b=10),
-                xaxis_title="Random Forest feature importance",
-                yaxis=dict(autorange="reversed", showgrid=False)
-            )
-            st.plotly_chart(fig_rf, use_container_width=True)
-            st.caption("Holdout accuracy is a basic diagnostic, not proof of operational disaster-prediction performance.")
-        except (ValueError, pd.errors.ParserError) as exc:
-            st.error("Training could not be completed: " + str(exc))
-    else:
-        st.info(
-            "Random Forest is ready for labelled data, but no trained classifier is claimed yet. "
-            "A model trained on labels generated from the app's own thresholds would only reproduce those rules."
-        )
+            from sklearn.ensemble import RandomForestClassifier
+            from sklearn.model_selection import train_test_split
+            from sklearn.metrics import classification_report,accuracy_score
+            df=pd.read_csv(up);cols=['temperature_2m','relative_humidity_2m','precipitation','wind_speed_10m','wind_gusts_10m','pressure_msl','cloud_cover','hazard_label']
+            if not set(cols).issubset(df.columns): st.error('CSV is missing required columns: '+', '.join(cols))
+            elif len(df)<30 or df.hazard_label.nunique()<2: st.error('Provide at least 30 labelled rows across two or more classes.')
+            else:
+                X=df[cols[:-1]].apply(pd.to_numeric,errors='coerce');y=df.hazard_label.astype(str);valid=X.notna().all(axis=1);X=X[valid];y=y[valid];Xtr,Xte,ytr,yte=train_test_split(X,y,test_size=.2,random_state=42,stratify=y);clf=RandomForestClassifier(n_estimators=300,max_depth=12,min_samples_leaf=2,class_weight='balanced',random_state=42);clf.fit(Xtr,ytr);st.metric('Holdout accuracy',f'{accuracy_score(yte,clf.predict(Xte)):.1%}');st.code(classification_report(yte,clf.predict(Xte),zero_division=0));st.bar_chart(pd.Series(clf.feature_importances_,index=cols[:-1]).sort_values())
+        except Exception as e: st.error(f'Model training failed: {e}')
 
-# ---------------------------------------------------------
-# EARTHQUAKE INTELLIGENCE
-# ---------------------------------------------------------
-st.markdown('<div class="section-title">05 / Global earthquake intelligence</div>', unsafe_allow_html=True)
+elif page=='Earthquake Watch':
+    st.markdown('<div class="eyebrow">SEISMIC MONITOR / USGS</div><h2>Global earthquake watch</h2>',unsafe_allow_html=True)
+    try:
+        features=quakes().get('features',[]);rows=[]
+        for f in features:
+            p=f.get('properties',{});co=f.get('geometry',{}).get('coordinates',[None,None,None]);rows.append({'Magnitude':p.get('mag'),'Location':p.get('place'),'Time (UTC)':datetime.fromtimestamp(p.get('time',0)/1000,timezone.utc).strftime('%Y-%m-%d %H:%M'),'Latitude':co[1],'Longitude':co[0],'Depth km':co[2]})
+        q=pd.DataFrame(rows);a,b,c=st.columns(3);a.metric('Events in feed',len(q));b.metric('Largest magnitude',f"{q['Magnitude'].max():.1f}" if not q.empty else '—');c.metric('M4+ events',int((q['Magnitude']>=4).sum()) if not q.empty else 0);st.dataframe(q.sort_values('Magnitude',ascending=False),use_container_width=True,hide_index=True)
+    except Exception as e: st.error(f'USGS feed unavailable: {e}')
+    st.caption('Source: USGS earthquake GeoJSON feed. Event listings are informational and may be revised by the source.')
 
-if earthquake_error:
-    st.warning("The USGS earthquake feed is temporarily unavailable.")
+elif page=='Location Explorer':
+    st.markdown('<div class="eyebrow">LOCATION EXPLORER</div><h2>Local environmental conditions</h2>',unsafe_allow_html=True)
+    if wx_ok:
+        st.markdown(f'**{locname}** · {place["latitude"]:.4f}, {place["longitude"]:.4f}')
+        st.json({k:cur.get(k) for k in ['temperature_2m','relative_humidity_2m','apparent_temperature','precipitation','rain','weather_code','pressure_msl','wind_speed_10m','wind_gusts_10m']})
+        if not hourly.empty:
+            st.markdown('### 48-hour forecast');fig=go.Figure();fig.add_trace(go.Scatter(x=hourly['time'],y=hourly['temperature_2m'],name='Temperature °C'));fig.add_trace(go.Scatter(x=hourly['time'],y=hourly['precipitation_probability'],name='Rain probability %',yaxis='y2'));fig.update_layout(template='plotly_dark',paper_bgcolor='rgba(0,0,0,0)',plot_bgcolor='rgba(0,0,0,0)',height=360,yaxis2=dict(overlaying='y',side='right',range=[0,100]));st.plotly_chart(fig,use_container_width=True)
+    else: st.warning('Location weather data is unavailable.')
+
 else:
-    if eq_df.empty:
-        st.info("No earthquake records were returned by the feed.")
-    else:
-        significant = eq_df[eq_df["magnitude"].notna()].copy()
-        e1, e2, e3 = st.columns(3)
-        e1.metric("Events in feed", len(eq_df))
-        e2.metric(
-            "Magnitude 4.5+",
-            int((significant["magnitude"] >= 4.5).sum())
-        )
-        e3.metric(
-            "Largest reported magnitude",
-            f"{significant['magnitude'].max():.1f}"
-            if not significant.empty else "N/A"
-        )
+    st.markdown('<div class="eyebrow">DATA GOVERNANCE / MODEL TRANSPARENCY</div><h2>Data & sources</h2>',unsafe_allow_html=True)
+    st.markdown('''<div class="panel"><div class="panelhead">LIVE DATA PROVIDERS</div><p><b>Open-Meteo Geocoding</b> — city and town search.</p><p><b>Open-Meteo Forecast API</b> — current conditions and hourly forecast.</p><p><b>Open-Meteo Historical Archive</b> — location baseline for anomaly screening.</p><p><b>USGS Earthquake Hazards Program</b> — global earthquake event feed.</div>''',unsafe_allow_html=True)
+    st.markdown('### Model and reliability notes')
+    st.write('- Hazard levels are transparent screening rules based on current weather variables; thresholds are illustrative and require local validation.')
+    st.write('- Isolation Forest flags statistical outliers relative to recent historical weather. It does not estimate disaster probability.')
+    st.write('- Random Forest is trained only when a user supplies genuine labelled observations. No fabricated training set is included.')
+    st.write('- SENTINEL is an academic situational-awareness prototype, not an official warning service. Always follow local disaster-management authorities.')
+    st.markdown('### API status')
+    st.write(f'Weather feed: **{"Connected" if wx_ok else "Unavailable"}**')
+    st.write('Earthquake feed: queried on demand from USGS.')
 
-        display_eq = significant.sort_values(
-            "time", ascending=False
-        ).head(12).copy()
-        if not display_eq.empty:
-            display_eq["time"] = display_eq["time"].dt.strftime("%Y-%m-%d %H:%M UTC")
-            display_eq = display_eq.rename(columns={
-                "place": "Location",
-                "magnitude": "Magnitude",
-                "time": "Time",
-                "depth_km": "Depth (km)"
-            })
-            st.dataframe(
-                display_eq[["Location", "Magnitude", "Depth (km)", "Time"]],
-                use_container_width=True,
-                hide_index=True
-            )
-
-# ---------------------------------------------------------
-# GLOBAL MAP
-# ---------------------------------------------------------
-st.markdown('<div class="section-title">06 / Interactive global situation map</div>', unsafe_allow_html=True)
-st.caption("OpenStreetMap base layer · Selected location and recent USGS earthquake events")
-
-map_obj = folium.Map(
-    location=[place["latitude"], place["longitude"]],
-    zoom_start=5,
-    tiles="OpenStreetMap",
-    control_scale=True
-)
-
-folium.Marker(
-    [place["latitude"], place["longitude"]],
-    tooltip=f"Selected monitoring location: {place['name']}",
-    popup=f"<b>{place['name']}, {place['country']}</b><br>Weather monitoring location",
-    icon=folium.Icon(color="blue", icon="info-sign")
-).add_to(map_obj)
-
-if not eq_df.empty:
-    for _, event in eq_df.head(150).iterrows():
-        mag = event.get("magnitude")
-        if pd.isna(mag):
-            continue
-        radius = max(3, min(12, float(mag) * 1.5))
-        folium.CircleMarker(
-            location=[event["latitude"], event["longitude"]],
-            radius=radius,
-            color="#e58a62",
-            fill=True,
-            fill_color="#e58a62",
-            fill_opacity=0.65,
-            tooltip=f"M{mag:.1f} · {event['place']}",
-            popup=(
-                f"<b>Earthquake</b><br>"
-                f"Magnitude: {mag:.1f}<br>"
-                f"Location: {event['place']}<br>"
-                f"Depth: {event['depth_km']} km"
-            )
-        ).add_to(map_obj)
-
-st_folium(
-    map_obj,
-    use_container_width=True,
-    height=510,
-    returned_objects=[]
-)
-
-# ---------------------------------------------------------
-# DATA AND MODEL TRANSPARENCY
-# ---------------------------------------------------------
-st.markdown('<div class="section-title">07 / Data transparency & limitations</div>', unsafe_allow_html=True)
-
-t1, t2 = st.columns(2)
-with t1:
-    st.markdown("""
-    <div class="panel">
-      <div class="panel-label">Live data providers</div>
-      <p><b>Open-Meteo</b><br>
-      Current weather and forecast variables for the selected coordinates.</p>
-      <p><b>USGS Earthquake Hazards Program</b><br>
-      Recent global earthquake event feed.</p>
-      <div class="small-muted">Feed availability and update timing depend on the providers.</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with t2:
-    st.markdown("""
-    <div class="panel">
-      <div class="panel-label">Screening limitations</div>
-      <p>Flood screening does not include river gauges or local drainage models.</p>
-      <p>Landslide screening does not include slope, soil saturation or terrain models.</p>
-      <p>Fire-weather screening does not confirm active fires or satellite hotspots.</p>
-      <p>Cyclone confirmation requires official meteorological agency bulletins.</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-st.markdown("""
-<div style="border-top:1px solid #26374b;margin-top:25px;padding-top:14px;">
-  <div class="small-muted">
-    AI-Based Disaster Alert & Smart Response System · Academic prototype
-    <br>For situational awareness and demonstration only. Always follow official emergency instructions.
-  </div>
-</div>
-""", unsafe_allow_html=True)
+st.markdown('<hr><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="small">SENTINEL · AI-ASSISTED DISASTER INTELLIGENCE</span><span class="small">Academic prototype · Not an official emergency alert service</span></div>',unsafe_allow_html=True)
