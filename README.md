@@ -1,6 +1,7 @@
 SENTINEL 🌍
 
 AI-Based Disaster Intelligence & Smart Response System
+🚀 "Launch SENTINEL — Live Demo" (https://blank-app-0mgsekvlsuvl.streamlit.app/)
 
 SENTINEL is an intelligent disaster monitoring and response platform designed to assess environmental risks, monitor multiple hazards, and provide actionable situational awareness through an interactive dashboard.
 
